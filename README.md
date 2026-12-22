@@ -6,7 +6,7 @@
 |:---:|:---:|:---:|:---:|
 | <img src="capturas/inicio.png" width="200" alt="Pantalla de inicio con el total del mes, el saldo y consejos"> | <img src="capturas/graficos.png" width="200" alt="Gráfico de gasto por categoría y ritmo del mes"> | <img src="capturas/asistente.png" width="200" alt="Chat donde el asistente sugiere qué gastos recortar"> | <img src="capturas/historial.png" width="200" alt="Lista de movimientos agrupados por día"> |
 
-<p align="center"><a href="video/Lukas-promo.mp4"><img src="capturas/avance.gif" width="270" alt="Avance del video: la app registrando una compra, ocultando montos y respondiendo preguntas"></a><br>▶️ <a href="video/Lukas-promo.mp4"><b>Ver el video completo (40 s)</b></a></p>
+<p align="center"><a href="capturas/Lukas-promo.mp4"><img src="capturas/avance.gif" width="270" alt="Avance del video: la app registrando una compra, ocultando montos y respondiendo preguntas"></a><br>▶️ <a href="capturas/Lukas-promo.mp4"><b>Ver el video completo (40 s)</b></a></p>
 
 <sub>Las capturas y el video son de la versión demo: todos los datos son inventados.</sub>
 
@@ -36,7 +36,6 @@ flowchart LR
 | App | Kotlin, Jetpack Compose, WorkManager, ML Kit, Android Keystore | [`mobile/`](mobile) |
 | API | Java 21, Spring Boot 3.5, JDBC, Docker | [`backend/`](backend) |
 | Automatización e IA | n8n, JavaScript, Gemini | [`n8n/`](n8n) |
-| Video | Remotion (React) | [`video/`](video) |
 | Base de datos | PostgreSQL (Supabase), funciones y triggers SQL | [`database/`](database) |
 
 ## Decisiones de diseño
