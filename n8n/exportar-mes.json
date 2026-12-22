@@ -1,0 +1,459 @@
+{
+  "name": "Gastos - Exportar mes a Drive",
+  "nodes": [
+    {
+      "id": "f1",
+      "name": "El día 1 a las 8:00",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 8 1 * *"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "f2",
+      "name": "Mes a exportar",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Lógica del workflow \"Gastos - Exportar mes a Drive\" (el día 1 de cada mes, el mes anterior).\n// Genera tres tablas: movimientos (legible), resumen (por categoría) y dataset (normalizado para ML).\n// Se incrusta en el workflow con generar-workflow.js; se prueba con: node --test n8n/*.test.js\n\n// Lógica compartida por los nodos Code de los workflows. generar-workflow.js la incrusta en lugar del\r\n// bloque IMPORT de cada archivo (n8n no permite require de archivos locales).\r\n// Pruebas: node --test n8n/*.test.js\r\n\r\n// ---------------------------------------------------------------- apps permitidas\r\n// Debe coincidir con NotificacionListener.kt (un test lo comprueba).\r\nconst GOOGLE_WALLET = 'com.google.android.apps.walletnfcrel';\r\n// La app de Banco Falabella Chile se llama internamente \"cl.android\" (no contiene \"falabella\")\r\nconst BANCO_FALABELLA = 'cl.android';\r\n// App de BancoEstado (la hace la empresa Veritran, por eso el nombre interno no dice \"bancoestado\")\r\nconst BANCO_ESTADO = 'net.veritran.becl.prod';\r\n// App de Banco Ripley Chile (tarjeta de crédito Ripley)\r\nconst BANCO_RIPLEY = 'cl.bancoripley.appbanco';\r\nconst PAQUETES_EXACTOS = [BANCO_FALABELLA, GOOGLE_WALLET, BANCO_ESTADO, BANCO_RIPLEY];\r\n\r\n/** Nombre del banco que se guarda en la transacción según la app que avisó. */\r\nfunction nombreBanco(paquete) {\r\n  if (paquete === GOOGLE_WALLET) return 'Google Wallet';\r\n  if (paquete === BANCO_ESTADO) return 'BancoEstado';\r\n  if (paquete === BANCO_RIPLEY) return 'Banco Ripley';\r\n  return 'Banco Falabella';\r\n}\r\n// Otras apps de Falabella: solo con prefijo de Falabella (antes bastaba con *contener* \"falabella\",\r\n// así que una app cualquiera llamada p. ej. \"com.x.falabella\" podía inventar movimientos)\r\nconst PREFIJO_FALABELLA = /^(com|cl)\\.(banco)?falabella(\\.|$)/i;\r\n\r\n// La app de la TIENDA Falabella (falabella.com) solo manda publicidad: no es un banco aunque tenga el prefijo\r\nconst PAQUETES_EXCLUIDOS = ['com.falabella.falabellaApp'];\r\n\r\nfunction esPaqueteBanco(paquete) {\r\n  return typeof paquete === 'string' && !PAQUETES_EXCLUIDOS.includes(paquete) &&\r\n    (PAQUETES_EXACTOS.includes(paquete) || PREFIJO_FALABELLA.test(paquete));\r\n}\r\n\r\n// ---------------------------------------------------------------- montos y comercios\r\n\r\n/**\r\n * \"$15.990\" → 15990 CLP; \"US$ 12,99\" o \"US$12.99\" → 12.99 USD. null si no es un monto positivo.\r\n * Google Wallet escribe los pesos como \"CLP 5,600\" (coma de miles): también es 5600 CLP.\r\n */\r\nfunction parsearMonto(simbolo, valor) {\r\n  const usd = /US|USD/i.test(simbolo);\r\n  let v = String(valor).trim();\r\n  if (usd) v = /,\\d{2}$/.test(v) ? v.replace(/\\./g, '').replace(',', '.') : v.replace(/,/g, '');\r\n  // Pesos: sin decimales. Se quitan los centavos (\",50\" o \".00\") y luego los separadores de miles (punto o coma)\r\n  else v = v.replace(/[.,]\\d{1,2}$/, '').replace(/[.,]/g, '');\r\n  const n = Number(v);\r\n  return Number.isFinite(n) && n > 0 ? { monto: n, moneda: usd ? 'USD' : 'CLP' } : null;\r\n}\r\n\r\n/** \"PAYPAL *HOSTING\" o \"PAYU *UBER\" (intermediarios de pago) → \"HOSTING\" / \"UBER\"; quita espacios y puntuación sobrante; máximo 80 caracteres. */\r\nfunction limpiarComercio(c) {\r\n  return String(c || '').replace(/^(?:PAYPAL|PAYU)\\s*\\*\\s*/i, '').replace(/\\s+/g, ' ').replace(/[.,;:]+$/, '').trim().slice(0, 80);\r\n}\r\n\r\n// ---------------------------------------------------------------- límite de peticiones (OWASP API4)\r\n\r\n/**\r\n * Ventanas fijas guardadas en el \"static data\" del workflow (persiste entre ejecuciones de producción).\r\n * limites: [{ nombre, max, ms }]. Solo cuenta la petición si TODAS las ventanas tienen cupo.\r\n * Devuelve { permitido: true } o { permitido: false, reintentarEnSeg, detalle }.\r\n */\r\nfunction revisarLimite(estado, limites, ahora = Date.now()) {\r\n  estado.limites = estado.limites && typeof estado.limites === 'object' ? estado.limites : {};\r\n  const ventanas = limites.map((l) => {\r\n    const v = estado.limites[l.nombre];\r\n    return v && ahora - v.inicio < l.ms && ahora >= v.inicio ? { ...v } : { inicio: ahora, n: 0 };\r\n  });\r\n  const llena = limites.findIndex((l, i) => ventanas[i].n >= l.max);\r\n  if (llena >= 0) {\r\n    const seg = Math.ceil((ventanas[llena].inicio + limites[llena].ms - ahora) / 1000);\r\n    return { permitido: false, reintentarEnSeg: seg, detalle: `Demasiadas peticiones; reintenta en ${seg} s` };\r\n  }\r\n  limites.forEach((l, i) => { estado.limites[l.nombre] = { inicio: ventanas[i].inicio, n: ventanas[i].n + 1 }; });\r\n  return { permitido: true };\r\n}\r\n\r\n/** Los mismos límites, pero contados por separado para cada usuario (uno no le gasta el cupo al otro). */\r\nfunction limitesDe(limites, usuario) {\r\n  return limites.map((l) => ({ ...l, nombre: `${l.nombre}-u${usuario}` }));\r\n}\r\n\r\n// ---------------------------------------------------------------- fechas en hora de Chile\r\n// Supabase devuelve las fechas en UTC (\"2026-11-21T01:30:00+00:00\" es el 20 a las 22:30 en Chile): nunca se corta\r\n// el texto de la fecha para sacar el día, el mes o la hora; siempre se pasa por estas funciones.\r\nconst ZONA = 'America/Santiago';\r\n\r\n/** Fecha y hora en Chile de un instante: { anio, mes, dia, hora, minuto, diaSemana (0 = lunes) }. */\r\nfunction partesChile(fecha) {\r\n  const p = Object.fromEntries(new Intl.DateTimeFormat('en-CA', {\r\n    timeZone: ZONA, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit',\r\n    weekday: 'short', hourCycle: 'h23',\r\n  }).formatToParts(new Date(fecha)).map((x) => [x.type, x.value]));\r\n  const dias = { Mon: 0, Tue: 1, Wed: 2, Thu: 3, Fri: 4, Sat: 5, Sun: 6 };\r\n  return {\r\n    anio: Number(p.year), mes: Number(p.month), dia: Number(p.day),\r\n    hora: Number(p.hour), minuto: Number(p.minute), diaSemana: dias[p.weekday],\r\n  };\r\n}\r\n\r\n/** \"AAAA-MM-DD HH:MM\" en hora de Chile (\"AAAA-MM-DD\" si sinHora). */\r\nfunction fechaChile(fecha, sinHora = false) {\r\n  const t = partesChile(fecha);\r\n  const p = (n) => String(n).padStart(2, '0');\r\n  const dia = `${t.anio}-${p(t.mes)}-${p(t.dia)}`;\r\n  return sinHora ? dia : `${dia} ${p(t.hora)}:${p(t.minuto)}`;\r\n}\r\n\r\n\r\n\nconst MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre',\n  'noviembre', 'diciembre'];\n\n/**\n * El mes anterior (en hora de Chile) a \"ahora\". Devuelve la etiqueta \"AAAA-MM\", el nombre legible y un rango UTC\n * amplio (±1 día) para la consulta a Supabase; el filtro exacto por mes se hace después con partesChile.\n */\nfunction mesAnterior(ahora = Date.now()) {\n  const hoy = partesChile(ahora);\n  const anio = hoy.mes === 1 ? hoy.anio - 1 : hoy.anio;\n  const mes = hoy.mes === 1 ? 12 : hoy.mes - 1;\n  return rangoMes(anio, mes);\n}\n\n/**\n * Mes a exportar: el día 1 (ejecución programada) es el mes anterior; cualquier otro día (ejecución a mano) es el\n * mes en curso hasta hoy, para poder revisar el avance sin esperar a fin de mes.\n */\nfunction mesAExportar(ahora = Date.now()) {\n  const hoy = partesChile(ahora);\n  return hoy.dia === 1 ? mesAnterior(ahora) : rangoMes(hoy.anio, hoy.mes);\n}\n\nfunction rangoMes(anio, mes) {\n  const p = (n) => String(n).padStart(2, '0');\n  const desde = new Date(Date.UTC(anio, mes - 1, 1) - 24 * 3600e3).toISOString();\n  const hasta = new Date(Date.UTC(mes === 12 ? anio + 1 : anio, mes === 12 ? 0 : mes, 1) + 24 * 3600e3).toISOString();\n  return { anio, mes, etiqueta: `${anio}-${p(mes)}`, nombre: `${MESES[mes - 1]} ${anio}`, desde, hasta };\n}\n\n// Intermediarios de pago que ensucian el nombre del comercio\nconst PREFIJOS_PAGO = /^(payu|merpago|mercadopago|mercado pago|paypal|dl|sumup|getnet|flow|payscan|transbank|webpay)\\s+/;\n\n/** \"PAYU UBER TRIP SANTIAGO CHL\" → \"uber trip\"; \"MERPAGO SUSHIEJEMPLO\" → \"sushiejemplo\". */\nfunction normalizarComercio(c) {\n  let s = String(c || '').normalize('NFD').replace(/\\p{Diacritic}/gu, '').toLowerCase()\n    .replace(/[^a-z0-9\\s]/g, ' ').replace(/\\d+/g, ' ').replace(/\\s+/g, ' ').trim();\n  for (let i = 0; i < 2; i++) s = s.replace(PREFIJOS_PAGO, '');\n  // Ciudad y país al final (\"santiago chl\", \"las condes chl\", \"san francisco usa\")\n  s = s.replace(/\\s+(chl|chile|usa|us|cl)$/, '').replace(/\\s+(santiago|las condes|providencia|vitacura|nunoa|san francisco)$/, '');\n  return s.trim();\n}\n\n/** Hash corto y estable (FNV-1a) para anonimizar nombres de personas sin poder revertirlo a simple vista. */\nfunction hashCorto(s) {\n  let h = 0x811c9dc5;\n  for (const ch of String(s).toLowerCase().trim()) { h ^= ch.codePointAt(0); h = Math.imul(h, 0x01000193) >>> 0; }\n  return h.toString(16).padStart(8, '0').slice(0, 6);\n}\n\n/** ¿El \"comercio\" es una persona? (quien te transfiere o a quien le transfieres) */\nconst esPersona = (f) => f.tipo === 'ingreso' || f.categoria === 'Transferencias';\n\n/**\n * Arma las tres tablas a partir de las filas de Supabase. Solo incluye las del mes indicado (hora de Chile).\n * Devuelve { movimientos, resumen, dataset, totales }.\n */\nfunction prepararExportacion(filas, rango) {\n  const p = (n) => String(n).padStart(2, '0');\n  const delMes = (filas || [])\n    .filter((f) => f && f.fecha && Number.isFinite(Number(f.monto)))\n    .map((f) => ({ ...f, monto: Number(f.monto), t: partesChile(f.fecha) }))\n    .filter((f) => f.t.anio === rango.anio && f.t.mes === rango.mes)\n    .sort((a, b) => new Date(a.fecha) - new Date(b.fecha));\n\n  const movimientos = delMes.map((f) => ({\n    fecha: `${f.t.anio}-${p(f.t.mes)}-${p(f.t.dia)} ${p(f.t.hora)}:${p(f.t.minuto)}`,\n    tipo: f.tipo,\n    comercio: f.comercio,\n    categoria: f.categoria || 'Otros',\n    monto: f.monto,\n    moneda: f.moneda || 'CLP',\n    tarjeta: f.tarjeta || '',\n    origen: f.origen || '',\n  }));\n\n  const dataset = delMes.map((f) => ({\n    id: f.id,\n    fecha_utc: new Date(f.fecha).toISOString(),\n    fecha_local: `${f.t.anio}-${p(f.t.mes)}-${p(f.t.dia)} ${p(f.t.hora)}:${p(f.t.minuto)}`,\n    anio: f.t.anio,\n    mes: f.t.mes,\n    dia: f.t.dia,\n    dia_semana: f.t.diaSemana,\n    hora: f.t.hora,\n    fin_de_semana: f.t.diaSemana >= 5 ? 1 : 0,\n    tipo: f.tipo,\n    monto: f.monto,\n    moneda: f.moneda || 'CLP',\n    comercio: esPersona(f) ? `persona_${hashCorto(f.comercio)}` : f.comercio,\n    comercio_normalizado: esPersona(f) ? `persona_${hashCorto(f.comercio)}` : normalizarComercio(f.comercio),\n    categoria: f.categoria || 'Otros',\n    categoria_manual: f.categoria_manual ? 1 : 0,\n    origen: f.origen || '',\n    app_origen: f.app_origen || '',\n  }));\n\n  const clp = delMes.filter((f) => (f.moneda || 'CLP') === 'CLP');\n  const gastos = clp.filter((f) => f.tipo === 'gasto');   // el pago de la tarjeta no es gasto (sus compras ya están)\n  const ingresos = clp.filter((f) => f.tipo === 'ingreso');\n  const suma = (l) => l.reduce((s, f) => s + f.monto, 0);\n  const totalGastos = suma(gastos);\n  const porCategoria = {};\n  for (const f of gastos) {\n    const c = f.categoria || 'Otros';\n    porCategoria[c] = porCategoria[c] || { total: 0, cantidad: 0 };\n    porCategoria[c].total += f.monto; porCategoria[c].cantidad += 1;\n  }\n  const resumen = Object.entries(porCategoria).sort((a, b) => b[1].total - a[1].total).map(([categoria, v]) => ({\n    concepto: categoria, tipo: 'gasto', cantidad: v.cantidad, total_clp: Math.round(v.total),\n    porcentaje: totalGastos ? Math.round((v.total / totalGastos) * 1000) / 10 : 0,\n  }));\n  const totales = {\n    gastos: Math.round(totalGastos), ingresos: Math.round(suma(ingresos)),\n    balance: Math.round(suma(ingresos) - totalGastos), movimientos: delMes.length,\n  };\n  resumen.push(\n    { concepto: 'TOTAL GASTOS', tipo: 'total', cantidad: gastos.length, total_clp: totales.gastos, porcentaje: 100 },\n    { concepto: 'TOTAL INGRESOS', tipo: 'total', cantidad: ingresos.length, total_clp: totales.ingresos, porcentaje: null },\n    { concepto: 'BALANCE (ingresos - gastos)', tipo: 'total', cantidad: null, total_clp: totales.balance, porcentaje: null },\n  );\n  return { movimientos, resumen, dataset, totales };\n}\n\n\nreturn [{ json: mesAExportar() }];\n"
+      }
+    },
+    {
+      "id": "f3",
+      "name": "Leer movimientos del mes",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        440,
+        0
+      ],
+      "parameters": {
+        "url": "=https://tuproyectosupabase.supabase.co/rest/v1/transacciones?select=id,fecha,tipo,monto,moneda,comercio,categoria,categoria_manual,tarjeta,origen,app_origen&usuario_id=eq.1&fecha=gte.{{ encodeURIComponent($json.desde) }}&fecha=lt.{{ encodeURIComponent($json.hasta) }}&order=fecha.asc&limit=10000",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "ID_CRED_SUPABASE",
+          "name": "Supabase secret key"
+        }
+      },
+      "alwaysOutputData": true,
+      "retryOnFail": true,
+      "maxTries": 5,
+      "waitBetweenTries": 5000
+    },
+    {
+      "id": "f4",
+      "name": "Preparar archivos",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Lógica del workflow \"Gastos - Exportar mes a Drive\" (el día 1 de cada mes, el mes anterior).\n// Genera tres tablas: movimientos (legible), resumen (por categoría) y dataset (normalizado para ML).\n// Se incrusta en el workflow con generar-workflow.js; se prueba con: node --test n8n/*.test.js\n\n// Lógica compartida por los nodos Code de los workflows. generar-workflow.js la incrusta en lugar del\r\n// bloque IMPORT de cada archivo (n8n no permite require de archivos locales).\r\n// Pruebas: node --test n8n/*.test.js\r\n\r\n// ---------------------------------------------------------------- apps permitidas\r\n// Debe coincidir con NotificacionListener.kt (un test lo comprueba).\r\nconst GOOGLE_WALLET = 'com.google.android.apps.walletnfcrel';\r\n// La app de Banco Falabella Chile se llama internamente \"cl.android\" (no contiene \"falabella\")\r\nconst BANCO_FALABELLA = 'cl.android';\r\n// App de BancoEstado (la hace la empresa Veritran, por eso el nombre interno no dice \"bancoestado\")\r\nconst BANCO_ESTADO = 'net.veritran.becl.prod';\r\n// App de Banco Ripley Chile (tarjeta de crédito Ripley)\r\nconst BANCO_RIPLEY = 'cl.bancoripley.appbanco';\r\nconst PAQUETES_EXACTOS = [BANCO_FALABELLA, GOOGLE_WALLET, BANCO_ESTADO, BANCO_RIPLEY];\r\n\r\n/** Nombre del banco que se guarda en la transacción según la app que avisó. */\r\nfunction nombreBanco(paquete) {\r\n  if (paquete === GOOGLE_WALLET) return 'Google Wallet';\r\n  if (paquete === BANCO_ESTADO) return 'BancoEstado';\r\n  if (paquete === BANCO_RIPLEY) return 'Banco Ripley';\r\n  return 'Banco Falabella';\r\n}\r\n// Otras apps de Falabella: solo con prefijo de Falabella (antes bastaba con *contener* \"falabella\",\r\n// así que una app cualquiera llamada p. ej. \"com.x.falabella\" podía inventar movimientos)\r\nconst PREFIJO_FALABELLA = /^(com|cl)\\.(banco)?falabella(\\.|$)/i;\r\n\r\n// La app de la TIENDA Falabella (falabella.com) solo manda publicidad: no es un banco aunque tenga el prefijo\r\nconst PAQUETES_EXCLUIDOS = ['com.falabella.falabellaApp'];\r\n\r\nfunction esPaqueteBanco(paquete) {\r\n  return typeof paquete === 'string' && !PAQUETES_EXCLUIDOS.includes(paquete) &&\r\n    (PAQUETES_EXACTOS.includes(paquete) || PREFIJO_FALABELLA.test(paquete));\r\n}\r\n\r\n// ---------------------------------------------------------------- montos y comercios\r\n\r\n/**\r\n * \"$15.990\" → 15990 CLP; \"US$ 12,99\" o \"US$12.99\" → 12.99 USD. null si no es un monto positivo.\r\n * Google Wallet escribe los pesos como \"CLP 5,600\" (coma de miles): también es 5600 CLP.\r\n */\r\nfunction parsearMonto(simbolo, valor) {\r\n  const usd = /US|USD/i.test(simbolo);\r\n  let v = String(valor).trim();\r\n  if (usd) v = /,\\d{2}$/.test(v) ? v.replace(/\\./g, '').replace(',', '.') : v.replace(/,/g, '');\r\n  // Pesos: sin decimales. Se quitan los centavos (\",50\" o \".00\") y luego los separadores de miles (punto o coma)\r\n  else v = v.replace(/[.,]\\d{1,2}$/, '').replace(/[.,]/g, '');\r\n  const n = Number(v);\r\n  return Number.isFinite(n) && n > 0 ? { monto: n, moneda: usd ? 'USD' : 'CLP' } : null;\r\n}\r\n\r\n/** \"PAYPAL *HOSTING\" o \"PAYU *UBER\" (intermediarios de pago) → \"HOSTING\" / \"UBER\"; quita espacios y puntuación sobrante; máximo 80 caracteres. */\r\nfunction limpiarComercio(c) {\r\n  return String(c || '').replace(/^(?:PAYPAL|PAYU)\\s*\\*\\s*/i, '').replace(/\\s+/g, ' ').replace(/[.,;:]+$/, '').trim().slice(0, 80);\r\n}\r\n\r\n// ---------------------------------------------------------------- límite de peticiones (OWASP API4)\r\n\r\n/**\r\n * Ventanas fijas guardadas en el \"static data\" del workflow (persiste entre ejecuciones de producción).\r\n * limites: [{ nombre, max, ms }]. Solo cuenta la petición si TODAS las ventanas tienen cupo.\r\n * Devuelve { permitido: true } o { permitido: false, reintentarEnSeg, detalle }.\r\n */\r\nfunction revisarLimite(estado, limites, ahora = Date.now()) {\r\n  estado.limites = estado.limites && typeof estado.limites === 'object' ? estado.limites : {};\r\n  const ventanas = limites.map((l) => {\r\n    const v = estado.limites[l.nombre];\r\n    return v && ahora - v.inicio < l.ms && ahora >= v.inicio ? { ...v } : { inicio: ahora, n: 0 };\r\n  });\r\n  const llena = limites.findIndex((l, i) => ventanas[i].n >= l.max);\r\n  if (llena >= 0) {\r\n    const seg = Math.ceil((ventanas[llena].inicio + limites[llena].ms - ahora) / 1000);\r\n    return { permitido: false, reintentarEnSeg: seg, detalle: `Demasiadas peticiones; reintenta en ${seg} s` };\r\n  }\r\n  limites.forEach((l, i) => { estado.limites[l.nombre] = { inicio: ventanas[i].inicio, n: ventanas[i].n + 1 }; });\r\n  return { permitido: true };\r\n}\r\n\r\n/** Los mismos límites, pero contados por separado para cada usuario (uno no le gasta el cupo al otro). */\r\nfunction limitesDe(limites, usuario) {\r\n  return limites.map((l) => ({ ...l, nombre: `${l.nombre}-u${usuario}` }));\r\n}\r\n\r\n// ---------------------------------------------------------------- fechas en hora de Chile\r\n// Supabase devuelve las fechas en UTC (\"2026-11-21T01:30:00+00:00\" es el 20 a las 22:30 en Chile): nunca se corta\r\n// el texto de la fecha para sacar el día, el mes o la hora; siempre se pasa por estas funciones.\r\nconst ZONA = 'America/Santiago';\r\n\r\n/** Fecha y hora en Chile de un instante: { anio, mes, dia, hora, minuto, diaSemana (0 = lunes) }. */\r\nfunction partesChile(fecha) {\r\n  const p = Object.fromEntries(new Intl.DateTimeFormat('en-CA', {\r\n    timeZone: ZONA, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit',\r\n    weekday: 'short', hourCycle: 'h23',\r\n  }).formatToParts(new Date(fecha)).map((x) => [x.type, x.value]));\r\n  const dias = { Mon: 0, Tue: 1, Wed: 2, Thu: 3, Fri: 4, Sat: 5, Sun: 6 };\r\n  return {\r\n    anio: Number(p.year), mes: Number(p.month), dia: Number(p.day),\r\n    hora: Number(p.hour), minuto: Number(p.minute), diaSemana: dias[p.weekday],\r\n  };\r\n}\r\n\r\n/** \"AAAA-MM-DD HH:MM\" en hora de Chile (\"AAAA-MM-DD\" si sinHora). */\r\nfunction fechaChile(fecha, sinHora = false) {\r\n  const t = partesChile(fecha);\r\n  const p = (n) => String(n).padStart(2, '0');\r\n  const dia = `${t.anio}-${p(t.mes)}-${p(t.dia)}`;\r\n  return sinHora ? dia : `${dia} ${p(t.hora)}:${p(t.minuto)}`;\r\n}\r\n\r\n\r\n\nconst MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre',\n  'noviembre', 'diciembre'];\n\n/**\n * El mes anterior (en hora de Chile) a \"ahora\". Devuelve la etiqueta \"AAAA-MM\", el nombre legible y un rango UTC\n * amplio (±1 día) para la consulta a Supabase; el filtro exacto por mes se hace después con partesChile.\n */\nfunction mesAnterior(ahora = Date.now()) {\n  const hoy = partesChile(ahora);\n  const anio = hoy.mes === 1 ? hoy.anio - 1 : hoy.anio;\n  const mes = hoy.mes === 1 ? 12 : hoy.mes - 1;\n  return rangoMes(anio, mes);\n}\n\n/**\n * Mes a exportar: el día 1 (ejecución programada) es el mes anterior; cualquier otro día (ejecución a mano) es el\n * mes en curso hasta hoy, para poder revisar el avance sin esperar a fin de mes.\n */\nfunction mesAExportar(ahora = Date.now()) {\n  const hoy = partesChile(ahora);\n  return hoy.dia === 1 ? mesAnterior(ahora) : rangoMes(hoy.anio, hoy.mes);\n}\n\nfunction rangoMes(anio, mes) {\n  const p = (n) => String(n).padStart(2, '0');\n  const desde = new Date(Date.UTC(anio, mes - 1, 1) - 24 * 3600e3).toISOString();\n  const hasta = new Date(Date.UTC(mes === 12 ? anio + 1 : anio, mes === 12 ? 0 : mes, 1) + 24 * 3600e3).toISOString();\n  return { anio, mes, etiqueta: `${anio}-${p(mes)}`, nombre: `${MESES[mes - 1]} ${anio}`, desde, hasta };\n}\n\n// Intermediarios de pago que ensucian el nombre del comercio\nconst PREFIJOS_PAGO = /^(payu|merpago|mercadopago|mercado pago|paypal|dl|sumup|getnet|flow|payscan|transbank|webpay)\\s+/;\n\n/** \"PAYU UBER TRIP SANTIAGO CHL\" → \"uber trip\"; \"MERPAGO SUSHIEJEMPLO\" → \"sushiejemplo\". */\nfunction normalizarComercio(c) {\n  let s = String(c || '').normalize('NFD').replace(/\\p{Diacritic}/gu, '').toLowerCase()\n    .replace(/[^a-z0-9\\s]/g, ' ').replace(/\\d+/g, ' ').replace(/\\s+/g, ' ').trim();\n  for (let i = 0; i < 2; i++) s = s.replace(PREFIJOS_PAGO, '');\n  // Ciudad y país al final (\"santiago chl\", \"las condes chl\", \"san francisco usa\")\n  s = s.replace(/\\s+(chl|chile|usa|us|cl)$/, '').replace(/\\s+(santiago|las condes|providencia|vitacura|nunoa|san francisco)$/, '');\n  return s.trim();\n}\n\n/** Hash corto y estable (FNV-1a) para anonimizar nombres de personas sin poder revertirlo a simple vista. */\nfunction hashCorto(s) {\n  let h = 0x811c9dc5;\n  for (const ch of String(s).toLowerCase().trim()) { h ^= ch.codePointAt(0); h = Math.imul(h, 0x01000193) >>> 0; }\n  return h.toString(16).padStart(8, '0').slice(0, 6);\n}\n\n/** ¿El \"comercio\" es una persona? (quien te transfiere o a quien le transfieres) */\nconst esPersona = (f) => f.tipo === 'ingreso' || f.categoria === 'Transferencias';\n\n/**\n * Arma las tres tablas a partir de las filas de Supabase. Solo incluye las del mes indicado (hora de Chile).\n * Devuelve { movimientos, resumen, dataset, totales }.\n */\nfunction prepararExportacion(filas, rango) {\n  const p = (n) => String(n).padStart(2, '0');\n  const delMes = (filas || [])\n    .filter((f) => f && f.fecha && Number.isFinite(Number(f.monto)))\n    .map((f) => ({ ...f, monto: Number(f.monto), t: partesChile(f.fecha) }))\n    .filter((f) => f.t.anio === rango.anio && f.t.mes === rango.mes)\n    .sort((a, b) => new Date(a.fecha) - new Date(b.fecha));\n\n  const movimientos = delMes.map((f) => ({\n    fecha: `${f.t.anio}-${p(f.t.mes)}-${p(f.t.dia)} ${p(f.t.hora)}:${p(f.t.minuto)}`,\n    tipo: f.tipo,\n    comercio: f.comercio,\n    categoria: f.categoria || 'Otros',\n    monto: f.monto,\n    moneda: f.moneda || 'CLP',\n    tarjeta: f.tarjeta || '',\n    origen: f.origen || '',\n  }));\n\n  const dataset = delMes.map((f) => ({\n    id: f.id,\n    fecha_utc: new Date(f.fecha).toISOString(),\n    fecha_local: `${f.t.anio}-${p(f.t.mes)}-${p(f.t.dia)} ${p(f.t.hora)}:${p(f.t.minuto)}`,\n    anio: f.t.anio,\n    mes: f.t.mes,\n    dia: f.t.dia,\n    dia_semana: f.t.diaSemana,\n    hora: f.t.hora,\n    fin_de_semana: f.t.diaSemana >= 5 ? 1 : 0,\n    tipo: f.tipo,\n    monto: f.monto,\n    moneda: f.moneda || 'CLP',\n    comercio: esPersona(f) ? `persona_${hashCorto(f.comercio)}` : f.comercio,\n    comercio_normalizado: esPersona(f) ? `persona_${hashCorto(f.comercio)}` : normalizarComercio(f.comercio),\n    categoria: f.categoria || 'Otros',\n    categoria_manual: f.categoria_manual ? 1 : 0,\n    origen: f.origen || '',\n    app_origen: f.app_origen || '',\n  }));\n\n  const clp = delMes.filter((f) => (f.moneda || 'CLP') === 'CLP');\n  const gastos = clp.filter((f) => f.tipo === 'gasto');   // el pago de la tarjeta no es gasto (sus compras ya están)\n  const ingresos = clp.filter((f) => f.tipo === 'ingreso');\n  const suma = (l) => l.reduce((s, f) => s + f.monto, 0);\n  const totalGastos = suma(gastos);\n  const porCategoria = {};\n  for (const f of gastos) {\n    const c = f.categoria || 'Otros';\n    porCategoria[c] = porCategoria[c] || { total: 0, cantidad: 0 };\n    porCategoria[c].total += f.monto; porCategoria[c].cantidad += 1;\n  }\n  const resumen = Object.entries(porCategoria).sort((a, b) => b[1].total - a[1].total).map(([categoria, v]) => ({\n    concepto: categoria, tipo: 'gasto', cantidad: v.cantidad, total_clp: Math.round(v.total),\n    porcentaje: totalGastos ? Math.round((v.total / totalGastos) * 1000) / 10 : 0,\n  }));\n  const totales = {\n    gastos: Math.round(totalGastos), ingresos: Math.round(suma(ingresos)),\n    balance: Math.round(suma(ingresos) - totalGastos), movimientos: delMes.length,\n  };\n  resumen.push(\n    { concepto: 'TOTAL GASTOS', tipo: 'total', cantidad: gastos.length, total_clp: totales.gastos, porcentaje: 100 },\n    { concepto: 'TOTAL INGRESOS', tipo: 'total', cantidad: ingresos.length, total_clp: totales.ingresos, porcentaje: null },\n    { concepto: 'BALANCE (ingresos - gastos)', tipo: 'total', cantidad: null, total_clp: totales.balance, porcentaje: null },\n  );\n  return { movimientos, resumen, dataset, totales };\n}\n\n\nconst rango = $('Mes a exportar').first().json;\nconst filas = $input.all().map((i) => i.json);\nreturn [{ json: { ...rango, ...prepararExportacion(filas, rango) } }];\n"
+      }
+    },
+    {
+      "id": "f5",
+      "name": "Crear carpeta del mes",
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 3,
+      "position": [
+        880,
+        0
+      ],
+      "parameters": {
+        "resource": "folder",
+        "operation": "create",
+        "name": "={{ $json.etiqueta }}",
+        "driveId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "My Drive"
+        },
+        "folderId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "ID_CARPETA_DRIVE"
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "ID_CRED_DRIVE",
+          "name": "Google Drive account"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "id": "ga",
+      "name": "Filas movimientos",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        -200
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const filas = $('Preparar archivos').first().json.movimientos;\nreturn (filas.length ? filas : [{ sin_movimientos: true }]).map((f) => ({ json: f }));\n"
+      }
+    },
+    {
+      "id": "gb",
+      "name": "Archivo movimientos",
+      "type": "n8n-nodes-base.convertToFile",
+      "typeVersion": 1.1,
+      "position": [
+        1320,
+        -200
+      ],
+      "parameters": {
+        "operation": "xlsx",
+        "binaryPropertyName": "data",
+        "options": {
+          "fileName": "movimientos.xlsx",
+          "sheetName": "Movimientos"
+        }
+      }
+    },
+    {
+      "id": "gc",
+      "name": "Subir movimientos",
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 3,
+      "position": [
+        1540,
+        -200
+      ],
+      "parameters": {
+        "resource": "file",
+        "operation": "upload",
+        "inputDataFieldName": "data",
+        "name": "movimientos.xlsx",
+        "driveId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "My Drive"
+        },
+        "folderId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('Crear carpeta del mes').first().json.id }}"
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "ID_CRED_DRIVE",
+          "name": "Google Drive account"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "id": "ha",
+      "name": "Filas resumen",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const filas = $('Preparar archivos').first().json.resumen;\nreturn (filas.length ? filas : [{ sin_movimientos: true }]).map((f) => ({ json: f }));\n"
+      }
+    },
+    {
+      "id": "hb",
+      "name": "Archivo resumen",
+      "type": "n8n-nodes-base.convertToFile",
+      "typeVersion": 1.1,
+      "position": [
+        1320,
+        0
+      ],
+      "parameters": {
+        "operation": "xlsx",
+        "binaryPropertyName": "data",
+        "options": {
+          "fileName": "resumen.xlsx",
+          "sheetName": "Resumen"
+        }
+      }
+    },
+    {
+      "id": "hc",
+      "name": "Subir resumen",
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 3,
+      "position": [
+        1540,
+        0
+      ],
+      "parameters": {
+        "resource": "file",
+        "operation": "upload",
+        "inputDataFieldName": "data",
+        "name": "resumen.xlsx",
+        "driveId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "My Drive"
+        },
+        "folderId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('Crear carpeta del mes').first().json.id }}"
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "ID_CRED_DRIVE",
+          "name": "Google Drive account"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "id": "ia",
+      "name": "Filas dataset",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        200
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const filas = $('Preparar archivos').first().json.dataset;\nreturn (filas.length ? filas : [{ sin_movimientos: true }]).map((f) => ({ json: f }));\n"
+      }
+    },
+    {
+      "id": "ib",
+      "name": "Archivo dataset",
+      "type": "n8n-nodes-base.convertToFile",
+      "typeVersion": 1.1,
+      "position": [
+        1320,
+        200
+      ],
+      "parameters": {
+        "operation": "csv",
+        "binaryPropertyName": "data",
+        "options": {
+          "fileName": "dataset.csv",
+          "addBOM": true
+        }
+      }
+    },
+    {
+      "id": "ic",
+      "name": "Subir dataset",
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 3,
+      "position": [
+        1540,
+        200
+      ],
+      "parameters": {
+        "resource": "file",
+        "operation": "upload",
+        "inputDataFieldName": "data",
+        "name": "dataset.csv",
+        "driveId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "My Drive"
+        },
+        "folderId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('Crear carpeta del mes').first().json.id }}"
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "ID_CRED_DRIVE",
+          "name": "Google Drive account"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    }
+  ],
+  "connections": {
+    "El día 1 a las 8:00": {
+      "main": [
+        [
+          {
+            "node": "Mes a exportar",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mes a exportar": {
+      "main": [
+        [
+          {
+            "node": "Leer movimientos del mes",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Leer movimientos del mes": {
+      "main": [
+        [
+          {
+            "node": "Preparar archivos",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Preparar archivos": {
+      "main": [
+        [
+          {
+            "node": "Crear carpeta del mes",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Crear carpeta del mes": {
+      "main": [
+        [
+          {
+            "node": "Filas movimientos",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Filas resumen",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Filas dataset",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filas movimientos": {
+      "main": [
+        [
+          {
+            "node": "Archivo movimientos",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Archivo movimientos": {
+      "main": [
+        [
+          {
+            "node": "Subir movimientos",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filas resumen": {
+      "main": [
+        [
+          {
+            "node": "Archivo resumen",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Archivo resumen": {
+      "main": [
+        [
+          {
+            "node": "Subir resumen",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filas dataset": {
+      "main": [
+        [
+          {
+            "node": "Archivo dataset",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Archivo dataset": {
+      "main": [
+        [
+          {
+            "node": "Subir dataset",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "America/Santiago",
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "none",
+    "errorWorkflow": "ID_WORKFLOW_ERRORES",
+    "saveManualExecutions": false
+  }
+}

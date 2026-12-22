@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Billetera con barras que suben. Lienzo adaptativo 108dp; todo dentro de la zona segura (21..87). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- tarjeta asomando detrás -->
+    <path android:fillColor="#CDE2FB"
+        android:pathData="M34,33 h34 a4,4 0 0 1 4,4 v5 h-42 v-5 a4,4 0 0 1 4,-4z" />
+    <!-- cuerpo de la billetera -->
+    <path android:fillColor="#FFFFFF"
+        android:pathData="M30,41 h44 a6,6 0 0 1 6,6 v24 a6,6 0 0 1 -6,6 h-44 a6,6 0 0 1 -6,-6 v-24 a6,6 0 0 1 6,-6z" />
+    <!-- broche -->
+    <path android:fillColor="#86B6EF"
+        android:pathData="M64,53 h16 v12 h-16 a6,6 0 0 1 0,-12z" />
+    <path android:fillColor="#1C5CAB"
+        android:pathData="M66.5,59 a2.5,2.5 0 1 0 5,0 a2.5,2.5 0 1 0 -5,0z" />
+    <!-- barras que suben -->
+    <path android:fillColor="#1BAF7A"
+        android:pathData="M33,71 v-6 a1.5,1.5 0 0 1 1.5,-1.5 h3 a1.5,1.5 0 0 1 1.5,1.5 v6z" />
+    <path android:fillColor="#1BAF7A"
+        android:pathData="M42,71 v-11 a1.5,1.5 0 0 1 1.5,-1.5 h3 a1.5,1.5 0 0 1 1.5,1.5 v11z" />
+    <path android:fillColor="#1BAF7A"
+        android:pathData="M51,71 v-17 a1.5,1.5 0 0 1 1.5,-1.5 h3 a1.5,1.5 0 0 1 1.5,1.5 v17z" />
+</vector>

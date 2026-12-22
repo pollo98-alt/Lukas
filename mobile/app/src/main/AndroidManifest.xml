@@ -1,0 +1,96 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Aviso de "Movimiento registrado" (Android 13+ lo pide al usuario) -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- La app se actualiza sola: abre el instalador de Android con la versión nueva (el usuario confirma) -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- WorkManager lo agrega para trabajos en primer plano; la app no los usa (mínimo privilegio) -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" tools:node="remove" />
+
+    <application
+        android:name=".GastosApp"
+        android:allowBackup="false"
+        android:dataExtractionRules="@xml/reglas_respaldo"
+        android:fullBackupContent="@xml/reglas_respaldo_antiguo"
+        android:networkSecurityConfig="@xml/network_security_config"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:label="@string/app_name"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.MisGastos">
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:windowSoftInputMode="adjustResize"
+            android:theme="@style/Theme.MisGastos.Inicio">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- Entrega al instalador de Android el APK de la actualización (solo la carpeta cache/actualizacion).
+             No exportado: el instalador recibe un permiso de lectura puntual para ese archivo. -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.archivos"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/rutas_actualizacion" />
+        </provider>
+
+        <!-- Descarga el modelo de lectura de texto (ML Kit) al instalar la app, no la primera vez que se usa -->
+        <meta-data
+            android:name="com.google.mlkit.vision.DEPENDENCIES"
+            android:value="ocr" />
+
+        <!-- Recibe el comprobante de transferencia (imagen o PDF) compartido desde la app del banco.
+             Exportada porque la abre el menú "Compartir" del sistema; solo acepta imágenes y PDF, y lee el
+             texto en el teléfono. No tiene interfaz: muestra un aviso y se cierra. -->
+        <activity
+            android:name=".comprobantes.CompartirActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:label="@string/app_name"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+                <!-- BCI y otros bancos entregan el comprobante en PDF (antes Lukas no aparecía al compartirlo) -->
+                <data android:mimeType="application/pdf" />
+            </intent-filter>
+        </activity>
+
+        <!-- Widget "Saldo disponible" para la pantalla de inicio (opcional: lo agrega el usuario).
+             No exportado: solo el sistema le envía las actualizaciones. -->
+        <receiver
+            android:name=".widget.WidgetSaldo"
+            android:exported="false"
+            android:label="@string/widget_nombre">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_saldo_info" />
+        </receiver>
+
+        <!-- Lee las notificaciones de compra de Banco Falabella y Google Wallet. No exportado y protegido con
+             BIND_NOTIFICATION_LISTENER_SERVICE: solo el sistema puede conectarse. -->
+        <service
+            android:name=".notificaciones.NotificacionListener"
+            android:exported="false"
+            android:label="@string/app_name"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
+    </application>
+</manifest>

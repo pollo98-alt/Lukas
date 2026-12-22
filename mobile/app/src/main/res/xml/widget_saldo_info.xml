@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- updatePeriodMillis 0: el widget se actualiza desde la app y desde TareasDiarias (no despierta el teléfono solo) -->
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:minWidth="180dp"
+    android:minHeight="80dp"
+    android:targetCellWidth="3"
+    android:targetCellHeight="1"
+    android:resizeMode="horizontal|vertical"
+    android:updatePeriodMillis="0"
+    android:initialLayout="@layout/widget_saldo"
+    android:previewLayout="@layout/widget_saldo"
+    android:description="@string/widget_descripcion"
+    android:widgetCategory="home_screen" />

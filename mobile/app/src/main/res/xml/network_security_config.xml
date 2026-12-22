@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- MASVS-NETWORK: solo HTTPS y solo certificados de autoridades del sistema
+     (un certificado instalado por el usuario no sirve para interceptar el tráfico de la app).
+     El build debug agrega HTTP hacia el emulador en src/debug/res/xml/network_security_config.xml. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

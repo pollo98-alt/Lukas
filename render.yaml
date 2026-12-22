@@ -1,0 +1,22 @@
+# Render Blueprint: New > Blueprint > selecciona este repo
+services:
+  - type: web
+    name: gastos-api
+    runtime: docker
+    plan: free
+    region: ohio   # misma zona que Supabase (us-east-2): consultas más rápidas
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: ./backend
+    healthCheckPath: /health
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: DATABASE_USER
+        sync: false
+      - key: DATABASE_PASSWORD
+        sync: false
+      - key: API_KEY
+        generateValue: true
+      # Solo mientras se rota la clave (ver README > Seguridad); vacía el resto del tiempo
+      - key: API_KEY_ANTERIOR
+        sync: false

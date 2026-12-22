@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Fondo del widget: el mismo degradado azul → verde agua de la tarjeta de Inicio -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <corners android:radius="24dp" />
+    <gradient
+        android:angle="315"
+        android:startColor="#1C5CAB"
+        android:centerColor="#2A78D6"
+        android:endColor="#1BAF7A" />
+</shape>

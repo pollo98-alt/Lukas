@@ -1,0 +1,24 @@
+# Java / Maven
+backend/target/
+# Android
+mobile/.gradle/
+mobile/build/
+mobile/app/build/
+mobile/local.properties
+mobile/.idea/
+*.iml
+.DS_Store
+# Secretos
+.env
+*.keystore
+*.jks
+# APK compilado
+*.apk
+
+# Binarios
+*.apk
+*.aab
+
+# Llaves de firma y archivos locales
+mobile/keystore.properties
+mobile/.kotlin/

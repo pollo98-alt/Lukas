@@ -1,0 +1,10 @@
+# Copia este archivo como local.properties (NO se sube a git).
+# Aquí van solo URLs y ajustes: NUNCA claves. La API key y los tokens se escriben en la app
+# (pestaña Capturas → Conexión), que los guarda cifrados en el teléfono; el APK no lleva secretos.
+sdk.dir=C:/Users/TU_USUARIO/AppData/Local/Android/Sdk
+API_URL=https://TU-APP.onrender.com/
+N8N_WEBHOOK_URL=https://TU-N8N/webhook/gastos-notificacion
+# Opcional: URL del asistente IA (vacía = la misma URL del webhook, cambiando a /gastos-chat)
+N8N_CHAT_URL=
+# Opcional: apps extra a escuchar, separadas por coma (n8n también debe aceptarlas, ver n8n/comun.js)
+PAQUETES_BANCO=

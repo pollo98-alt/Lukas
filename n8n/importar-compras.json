@@ -1,0 +1,150 @@
+{
+  "name": "Gastos - Importar compras Falabella",
+  "nodes": [
+    {
+      "id": "a1",
+      "name": "Cada 15 minutos",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 15
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "a2",
+      "name": "Correos Falabella",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        220,
+        0
+      ],
+      "parameters": {
+        "operation": "getAll",
+        "limit": 50,
+        "simple": false,
+        "filters": {
+          "q": "from:falabella newer_than:2d"
+        },
+        "options": {}
+      },
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "ID_CRED_GMAIL",
+          "name": "Gmail account"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "id": "a3",
+      "name": "Extraer compra",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// Parser de correos de compra de Banco Falabella (CMR / Débito).\r\n// Se incrusta en el nodo \"Code\" del workflow (ver generar-workflow.js).\r\n// Si un correo real no se reconoce, ajusta las expresiones de abajo y vuelve a generar.\r\n\r\n// Lógica compartida por los nodos Code de los workflows. generar-workflow.js la incrusta en lugar del\r\n// bloque IMPORT de cada archivo (n8n no permite require de archivos locales).\r\n// Pruebas: node --test n8n/*.test.js\r\n\r\n// ---------------------------------------------------------------- apps permitidas\r\n// Debe coincidir con NotificacionListener.kt (un test lo comprueba).\r\nconst GOOGLE_WALLET = 'com.google.android.apps.walletnfcrel';\r\n// La app de Banco Falabella Chile se llama internamente \"cl.android\" (no contiene \"falabella\")\r\nconst BANCO_FALABELLA = 'cl.android';\r\n// App de BancoEstado (la hace la empresa Veritran, por eso el nombre interno no dice \"bancoestado\")\r\nconst BANCO_ESTADO = 'net.veritran.becl.prod';\r\n// App de Banco Ripley Chile (tarjeta de crédito Ripley)\r\nconst BANCO_RIPLEY = 'cl.bancoripley.appbanco';\r\nconst PAQUETES_EXACTOS = [BANCO_FALABELLA, GOOGLE_WALLET, BANCO_ESTADO, BANCO_RIPLEY];\r\n\r\n/** Nombre del banco que se guarda en la transacción según la app que avisó. */\r\nfunction nombreBanco(paquete) {\r\n  if (paquete === GOOGLE_WALLET) return 'Google Wallet';\r\n  if (paquete === BANCO_ESTADO) return 'BancoEstado';\r\n  if (paquete === BANCO_RIPLEY) return 'Banco Ripley';\r\n  return 'Banco Falabella';\r\n}\r\n// Otras apps de Falabella: solo con prefijo de Falabella (antes bastaba con *contener* \"falabella\",\r\n// así que una app cualquiera llamada p. ej. \"com.x.falabella\" podía inventar movimientos)\r\nconst PREFIJO_FALABELLA = /^(com|cl)\\.(banco)?falabella(\\.|$)/i;\r\n\r\n// La app de la TIENDA Falabella (falabella.com) solo manda publicidad: no es un banco aunque tenga el prefijo\r\nconst PAQUETES_EXCLUIDOS = ['com.falabella.falabellaApp'];\r\n\r\nfunction esPaqueteBanco(paquete) {\r\n  return typeof paquete === 'string' && !PAQUETES_EXCLUIDOS.includes(paquete) &&\r\n    (PAQUETES_EXACTOS.includes(paquete) || PREFIJO_FALABELLA.test(paquete));\r\n}\r\n\r\n// ---------------------------------------------------------------- montos y comercios\r\n\r\n/**\r\n * \"$15.990\" → 15990 CLP; \"US$ 12,99\" o \"US$12.99\" → 12.99 USD. null si no es un monto positivo.\r\n * Google Wallet escribe los pesos como \"CLP 5,600\" (coma de miles): también es 5600 CLP.\r\n */\r\nfunction parsearMonto(simbolo, valor) {\r\n  const usd = /US|USD/i.test(simbolo);\r\n  let v = String(valor).trim();\r\n  if (usd) v = /,\\d{2}$/.test(v) ? v.replace(/\\./g, '').replace(',', '.') : v.replace(/,/g, '');\r\n  // Pesos: sin decimales. Se quitan los centavos (\",50\" o \".00\") y luego los separadores de miles (punto o coma)\r\n  else v = v.replace(/[.,]\\d{1,2}$/, '').replace(/[.,]/g, '');\r\n  const n = Number(v);\r\n  return Number.isFinite(n) && n > 0 ? { monto: n, moneda: usd ? 'USD' : 'CLP' } : null;\r\n}\r\n\r\n/** \"PAYPAL *HOSTING\" o \"PAYU *UBER\" (intermediarios de pago) → \"HOSTING\" / \"UBER\"; quita espacios y puntuación sobrante; máximo 80 caracteres. */\r\nfunction limpiarComercio(c) {\r\n  return String(c || '').replace(/^(?:PAYPAL|PAYU)\\s*\\*\\s*/i, '').replace(/\\s+/g, ' ').replace(/[.,;:]+$/, '').trim().slice(0, 80);\r\n}\r\n\r\n// ---------------------------------------------------------------- límite de peticiones (OWASP API4)\r\n\r\n/**\r\n * Ventanas fijas guardadas en el \"static data\" del workflow (persiste entre ejecuciones de producción).\r\n * limites: [{ nombre, max, ms }]. Solo cuenta la petición si TODAS las ventanas tienen cupo.\r\n * Devuelve { permitido: true } o { permitido: false, reintentarEnSeg, detalle }.\r\n */\r\nfunction revisarLimite(estado, limites, ahora = Date.now()) {\r\n  estado.limites = estado.limites && typeof estado.limites === 'object' ? estado.limites : {};\r\n  const ventanas = limites.map((l) => {\r\n    const v = estado.limites[l.nombre];\r\n    return v && ahora - v.inicio < l.ms && ahora >= v.inicio ? { ...v } : { inicio: ahora, n: 0 };\r\n  });\r\n  const llena = limites.findIndex((l, i) => ventanas[i].n >= l.max);\r\n  if (llena >= 0) {\r\n    const seg = Math.ceil((ventanas[llena].inicio + limites[llena].ms - ahora) / 1000);\r\n    return { permitido: false, reintentarEnSeg: seg, detalle: `Demasiadas peticiones; reintenta en ${seg} s` };\r\n  }\r\n  limites.forEach((l, i) => { estado.limites[l.nombre] = { inicio: ventanas[i].inicio, n: ventanas[i].n + 1 }; });\r\n  return { permitido: true };\r\n}\r\n\r\n/** Los mismos límites, pero contados por separado para cada usuario (uno no le gasta el cupo al otro). */\r\nfunction limitesDe(limites, usuario) {\r\n  return limites.map((l) => ({ ...l, nombre: `${l.nombre}-u${usuario}` }));\r\n}\r\n\r\n// ---------------------------------------------------------------- fechas en hora de Chile\r\n// Supabase devuelve las fechas en UTC (\"2026-11-21T01:30:00+00:00\" es el 20 a las 22:30 en Chile): nunca se corta\r\n// el texto de la fecha para sacar el día, el mes o la hora; siempre se pasa por estas funciones.\r\nconst ZONA = 'America/Santiago';\r\n\r\n/** Fecha y hora en Chile de un instante: { anio, mes, dia, hora, minuto, diaSemana (0 = lunes) }. */\r\nfunction partesChile(fecha) {\r\n  const p = Object.fromEntries(new Intl.DateTimeFormat('en-CA', {\r\n    timeZone: ZONA, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit',\r\n    weekday: 'short', hourCycle: 'h23',\r\n  }).formatToParts(new Date(fecha)).map((x) => [x.type, x.value]));\r\n  const dias = { Mon: 0, Tue: 1, Wed: 2, Thu: 3, Fri: 4, Sat: 5, Sun: 6 };\r\n  return {\r\n    anio: Number(p.year), mes: Number(p.month), dia: Number(p.day),\r\n    hora: Number(p.hour), minuto: Number(p.minute), diaSemana: dias[p.weekday],\r\n  };\r\n}\r\n\r\n/** \"AAAA-MM-DD HH:MM\" en hora de Chile (\"AAAA-MM-DD\" si sinHora). */\r\nfunction fechaChile(fecha, sinHora = false) {\r\n  const t = partesChile(fecha);\r\n  const p = (n) => String(n).padStart(2, '0');\r\n  const dia = `${t.anio}-${p(t.mes)}-${p(t.dia)}`;\r\n  return sinHora ? dia : `${dia} ${p(t.hora)}:${p(t.minuto)}`;\r\n}\r\n\r\n\r\n\r\n\r\nfunction limpiarTexto(s) {\r\n  return String(s || '')\r\n    .replace(/<style[\\s\\S]*?<\\/style>/gi, ' ')\r\n    .replace(/<br\\s*\\/?>|<\\/(p|div|tr|td|li|h\\d)>/gi, '\\n')\r\n    .replace(/<[^>]+>/g, ' ')\r\n    .replace(/&nbsp;/gi, ' ').replace(/&amp;/gi, '&').replace(/&#36;/g, '$')\r\n    .replace(/&aacute;/gi, 'á').replace(/&eacute;/gi, 'é').replace(/&iacute;/gi, 'í')\r\n    .replace(/&oacute;/gi, 'ó').replace(/&uacute;/gi, 'ú').replace(/&ntilde;/gi, 'ñ')\r\n    .replace(/[ \\t\\r\\f\\v]+/g, ' ')\r\n    .replace(/\\n\\s*/g, '\\n')\r\n    .trim();\r\n}\r\n\r\nfunction parsearFalabella(textoCrudo, fechaCorreo) {\r\n  const texto = limpiarTexto(textoCrudo);\r\n  const plano = texto.replace(/\\n/g, ' ');\r\n\r\n  if (/rechazad|no (fue|ha sido) aprobad|anulad|revers|devoluci/i.test(plano)) return { error: 'rechazada/anulada' };\r\n\r\n  // Transferencias y abonos van antes que el filtro de compras: el HTML puede decir \"compra\" en el pie o en enlaces\r\n  if (/transferencia|abono|dep[oó]sito|transferido/i.test(plano)) {\r\n    const recibida = /a (su|tu) cuenta|has recibido|recibiste|te (ha|han) transferido|abono|dep[oó]sito/i.test(plano);\r\n    // Las que tú envías no se cuentan (ni gasto ni ingreso); ante la duda también se ignoran\r\n    return recibida ? parsearIngreso(plano, fechaCorreo) : { error: 'transferencia enviada' };\r\n  }\r\n\r\n  // Publicidad de la tienda (ofertas con precios): nunca es un cobro\r\n  if (/precio normal|ver producto|para recibir nuestros emails|cancelar suscripci[oó]n|ver en el navegador/i.test(plano)) return { error: 'publicidad' };\r\n\r\n  if (!/compra|cargo|transacci[oó]n|pago en/i.test(plano)) return { error: 'no parece compra' };\r\n\r\n  const monto = extraerMonto(plano);\r\n  if (!monto) return { error: 'sin monto' };\r\n\r\n  // ---- Tarjeta (últimos 4)\r\n  const t = plano.match(/(?:terminad[ao]|terminaci[oó]n|termina|finalizad[ao])\\s+en\\s*[*xX•·]*\\s*(\\d{4})/i)\r\n         || plano.match(/[*xX•]{2,}\\s?(\\d{4})\\b/);\r\n  const tarjeta = t ? t[1] : null;\r\n\r\n  // ---- Comercio: con etiqueta (\"Comercio: XYZ\") o en la frase (\"... en XYZ el 18/11/2026\")\r\n  let comercio = null;\r\n  const etiqueta = texto.match(/comercio\\s*:?\\s*([^\\n]+)/i);\r\n  if (etiqueta) {\r\n    comercio = etiqueta[1].split(/\\s+(?:fecha|monto|hora|tarjeta|cuotas?)\\b/i)[0];\r\n  } else {\r\n    // Quitar \"terminada en 1234\" para que su \"en\" no se confunda con el del comercio\r\n    const sinTarjeta = plano.replace(/(?:terminad[ao]|terminaci[oó]n|termina|finalizad[ao])\\s+en\\s*[*xX•·]*\\s*\\d{4}/gi, ' ');\r\n    const fin = '(?=\\\\s+(?:el\\\\s+(?:d[ií]a\\\\s+)?\\\\d|con\\\\s+(?:fecha|tu|su|cargo)\\\\b|por\\\\s+(?:un\\\\s+)?(?:monto|US|\\\\$)|a\\\\s+las|\\\\d{1,2}[/-]\\\\d{1,2})|[.,;]\\\\s|[.,;]?$)';\r\n    const re = new RegExp('\\\\ben\\\\s+(?:el\\\\s+comercio\\\\s+)?([A-Za-z0-9][^\\\\n]{1,60}?)' + fin, 'gi');\r\n    for (const x of sinTarjeta.matchAll(re)) {\r\n      const cand = x[1].trim();\r\n      if (/^\\d+$/.test(cand) || /^(tu|su|la|el|los|las|cuotas?|l[ií]nea|pesos|d[oó]lares)\\b/i.test(cand)) continue;\r\n      comercio = cand;\r\n      break;\r\n    }\r\n  }\r\n  comercio = (comercio || 'Desconocido').replace(/\\s+/g, ' ').replace(/[.,;:]+$/, '').trim().slice(0, 80);\r\n\r\n  return {\r\n    tipo: 'gasto',\r\n    fecha: extraerFecha(plano, fechaCorreo),\r\n    monto: monto.monto,\r\n    moneda: monto.moneda,\r\n    comercio,\r\n    tarjeta,\r\n    banco: 'Banco Falabella',\r\n    descripcion_original: plano.slice(0, 500),\r\n  };\r\n}\r\n\r\n/** Transferencia o abono recibido: comercio = quien te transfirió. */\r\nfunction parsearIngreso(plano, fechaCorreo) {\r\n  const monto = extraerMonto(plano);\r\n  if (!monto) return { error: 'transferencia sin monto' };\r\n  const r = plano.match(/cliente\\s+(.+?)\\s+ha\\s+(?:instruido|realizado)/i)\r\n         || plano.match(/(?:de|desde)\\s+([A-ZÁÉÍÓÚÑ][A-ZÁÉÍÓÚÑ.\\s]{2,60}?)\\s+(?:te|ha|por)\\b/)\r\n         || plano.match(/(?:remitente|origen|nombre)\\s*:?\\s*([A-ZÁÉÍÓÚÑa-záéíóúñ.\\s]{3,60}?)(?=\\s+(?:rut|banco|cuenta|monto)\\b)/i);\r\n  const remitente = (r ? r[1] : 'Transferencia recibida').replace(/\\s+/g, ' ').trim().slice(0, 80);\r\n  return {\r\n    tipo: 'ingreso',\r\n    fecha: extraerFecha(plano, fechaCorreo),\r\n    monto: monto.monto,\r\n    moneda: monto.moneda,\r\n    comercio: remitente,\r\n    tarjeta: null,\r\n    banco: 'Banco Falabella',\r\n    descripcion_original: plano.slice(0, 500),\r\n  };\r\n}\r\n\r\n/** Monto: primero el que está junto a \"compra/cargo/monto/total\", si no, el primero del texto. */\r\nfunction extraerMonto(plano) {\r\n  const reMonto = /(US\\$|USD|\\$)\\s?([\\d.,]*\\d)/;\r\n  const cerca = plano.match(new RegExp('(?:compra|cargo|monto|total)[^$]{0,40}?' + reMonto.source, 'i'));\r\n  const m = cerca ? [cerca[0], cerca[1], cerca[2]] : plano.match(reMonto);\r\n  return m && parsearMonto(m[1], m[2]);\r\n}\r\n\r\n/** Fecha en hora de Chile. Prefiere una fecha seguida de hora (\"18-11-2026 Hora 14:12\"); si no hay, la del correo. */\r\nfunction extraerFecha(plano, fechaCorreo) {\r\n  const p = (n) => String(n).padStart(2, '0');\r\n  const f = plano.match(/(\\d{1,2})[/-](\\d{1,2})[/-](\\d{4})\\D{1,15}?(\\d{1,2}):(\\d{2})/)\r\n         || plano.match(/(\\d{1,2})[/-](\\d{1,2})[/-](\\d{4})/);\r\n  if (!f) return fechaCorreo ? new Date(fechaCorreo).toISOString() : new Date().toISOString();\r\n  // Postgres interpreta la zona horaria por nombre (maneja horario de verano)\r\n  return `${f[3]}-${p(f[2])}-${p(f[1])} ${p(f[4] || 12)}:${p(f[5] || 0)}:00 America/Santiago`;\r\n}\r\n\r\n\r\n\n// ---------------- n8n ----------------\nconst salida = [];\nfor (const item of $input.all()) {\n  const c = item.json;\n  const r = parsearFalabella(c.html || c.text || c.textAsHtml || c.snippet || '', c.date);\n  if (r.error) {\n    console.log('Correo ignorado (' + r.error + '):', c.subject);\n    continue;\n  }\n  salida.push({ json: { origen_id: 'gmail:' + c.id, origen: 'gmail', app_origen: 'gmail', ...r } });\n}\nreturn salida;\n"
+      }
+    },
+    {
+      "id": "a4",
+      "name": "Guardar en Supabase",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        660,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://tuproyectosupabase.supabase.co/rest/v1/transacciones?on_conflict=origen_id",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            },
+            {
+              "name": "Prefer",
+              "value": "resolution=ignore-duplicates,return=minimal"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "ID_CRED_SUPABASE",
+          "name": "Supabase secret key"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 5,
+      "waitBetweenTries": 5000
+    }
+  ],
+  "connections": {
+    "Cada 15 minutos": {
+      "main": [
+        [
+          {
+            "node": "Correos Falabella",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Correos Falabella": {
+      "main": [
+        [
+          {
+            "node": "Extraer compra",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extraer compra": {
+      "main": [
+        [
+          {
+            "node": "Guardar en Supabase",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "America/Santiago",
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "all",
+    "errorWorkflow": "ID_WORKFLOW_ERRORES"
+  }
+}

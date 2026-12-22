@@ -1,0 +1,32 @@
+server:
+  port: ${PORT:8080}
+  # Seguridad (OWASP API8): los errores nunca muestran mensajes internos, trazas ni excepciones
+  error:
+    include-message: never
+    include-stacktrace: never
+    include-exception: false
+    include-binding-errors: never
+    whitelabel:
+      enabled: false
+
+spring:
+  application:
+    name: gastos-api
+  datasource:
+    # Supabase > Connect > "Session pooler" (IPv4, puerto 5432). Ej:
+    # jdbc:postgresql://aws-0-sa-east-1.pooler.supabase.com:5432/postgres?sslmode=require
+    url: ${DATABASE_URL}
+    username: ${DATABASE_USER:}      # postgres.<project-ref> (o dentro de DATABASE_URL)
+    password: ${DATABASE_PASSWORD:}
+    hikari:
+      maximum-pool-size: 3
+      minimum-idle: 1
+      connection-timeout: 20000
+  jackson:
+    time-zone: America/Santiago
+
+app:
+  api-key: ${API_KEY}
+  # Solo durante una rotación: la clave vieja sigue sirviendo hasta que se borra esta variable
+  api-key-anterior: ${API_KEY_ANTERIOR:}
+  zona-horaria: America/Santiago
