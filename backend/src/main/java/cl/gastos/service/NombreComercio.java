@@ -57,7 +57,7 @@ public final class NombreComercio {
     /** Nombre para mostrar. Las personas (ingresos y transferencias) solo se pasan a formato "Nombre Apellido". */
     public static String mostrar(String comercio, String tipo, String categoria) {
         if (comercio == null || comercio.isBlank()) return "Sin nombre";
-        if ("ingreso".equals(tipo) || "pago_tarjeta".equals(tipo) || "Transferencias".equals(categoria)) return titulo(comercio.trim());
+        if ("ingreso".equals(tipo) || "pago_tarjeta".equals(tipo) || "traspaso".equals(tipo) || "Transferencias".equals(categoria)) return titulo(comercio.trim());
 
         String s = sinTildes(comercio).toUpperCase(Locale.ROOT).replaceAll("\\s+", " ").trim();
         for (int i = 0; i < 2; i++) s = PREFIJO.matcher(s).replaceFirst("");

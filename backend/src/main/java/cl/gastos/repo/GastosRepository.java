@@ -27,10 +27,13 @@ public class GastosRepository {
     /** Transacciones del usuario en [desde, hasta), más recientes primero. */
     public List<Transaccion> listar(int usuario, OffsetDateTime desde, OffsetDateTime hasta) {
         return jdbc.sql("""
-                select id, fecha, monto, moneda, comercio, coalesce(categoria, 'Otros') as categoria, tarjeta, tipo, origen
-                from transacciones
-                where usuario_id = :u and fecha >= :desde and fecha < :hasta
-                order by fecha desc
+                select t.id, t.fecha, t.monto, t.moneda, t.comercio, coalesce(t.categoria, 'Otros') as categoria, t.tarjeta,
+                       t.tipo, t.origen, t.reembolso_de, t.posible_duplicado_de, t.tipo_original,
+                       (select sum(r.monto) from transacciones r where r.usuario_id = :u and r.reembolso_de = t.id and r.tipo = 'reembolso') as reembolsado,
+                       (select count(*) from avisos_recibidos a where a.usuario_id = :u and a.transaccion_id = t.id and a.estado = 'unido') as unidos
+                from transacciones t
+                where t.usuario_id = :u and t.fecha >= :desde and t.fecha < :hasta
+                order by t.fecha desc
                 """)
                 .param("u", usuario)
                 .param("desde", desde)
@@ -44,13 +47,18 @@ public class GastosRepository {
                         rs.getString("categoria"),
                         rs.getString("tarjeta"),
                         rs.getString("tipo"),
-                        rs.getString("origen")))
+                        rs.getString("origen"),
+                        rs.getBigDecimal("reembolsado"),
+                        rs.getObject("reembolso_de", Long.class),
+                        rs.getObject("posible_duplicado_de", Long.class),
+                        rs.getInt("unidos"),
+                        rs.getString("tipo_original")))
                 .list();
     }
 
     /**
      * Agrega un movimiento hecho a mano. Devuelve su id, o vacío si la base lo descartó por estar ya registrado
-     * (mismo monto a menos de 10 minutos desde otra vía: trigger evitar_compra_duplicada).
+     * (mismo monto y comercio a menos de 10 minutos desde otra vía: trigger evitar_compra_duplicada).
      */
     public java.util.Optional<Long> agregarManual(int usuario, String tipo, BigDecimal monto, String comercio,
                                                   String categoria, OffsetDateTime fecha) {
@@ -72,9 +80,9 @@ public class GastosRepository {
                 .optional();
     }
 
-    /** Borra un movimiento agregado a mano (los que vienen del banco no se pueden borrar desde la app). */
-    public boolean borrarManual(int usuario, long id) {
-        return jdbc.sql("delete from transacciones where id = :id and usuario_id = :u and origen = 'manual'")
+    /** Borra un movimiento del usuario. La base recuerda su id para que el correo o la app no lo vuelvan a registrar. */
+    public boolean borrar(int usuario, long id) {
+        return jdbc.sql("delete from transacciones where id = :id and usuario_id = :u")
                 .param("id", id)
                 .param("u", usuario)
                 .update() == 1;
@@ -86,7 +94,7 @@ public class GastosRepository {
                 select c.nombre, p.monto as presupuesto, c.es_esencial
                 from categorias c
                 left join presupuestos p on p.categoria = c.nombre and p.usuario_id = :u
-                where c.nombre <> 'Pago de tarjeta'   -- solo la usan los pagos de la tarjeta (no se elige)
+                where c.nombre not in ('Pago de tarjeta', 'Traspaso propio', 'Devoluciones')   -- las pone el tipo: no se eligen
                 order by c.nombre
                 """)
                 .param("u", usuario)
@@ -130,14 +138,38 @@ public class GastosRepository {
                 .update() == 1;
     }
 
-    /** Gastos e ingresos (CLP) del usuario por mes calendario de Chile, desde la fecha indicada. */
+    /** "¿Es la misma compra?": true las une, false deja las dos. false si no hay una duda pendiente (o no es del usuario). */
+    public boolean resolverDuplicado(int usuario, long id, boolean misma) {
+        return jdbc.sql("select resolver_duplicado(:u, :id, :misma)")
+                .param("u", usuario).param("id", id).param("misma", misma)
+                .query(Boolean.class).single();
+    }
+
+    /** "En realidad eran dos": vuelve a crear el movimiento del último aviso unido. Devuelve su id. */
+    public Optional<Long> separarAviso(int usuario, long id) {
+        return jdbc.sql("select n from separar_aviso(:u, :id) as n where n is not null")
+                .param("u", usuario).param("id", id)
+                .query(Long.class).optional();
+    }
+
+    /** Marca (o desmarca) un traspaso propio o una devolución. false si no es del usuario o el cambio no tiene sentido. */
+    public boolean cambiarTipo(int usuario, long id, String tipo) {
+        return jdbc.sql("select cambiar_tipo(:u, :id, :tipo)")
+                .param("u", usuario).param("id", id).param("tipo", tipo)
+                .query(Boolean.class).single();
+    }
+
+    /** Gastos (menos lo devuelto) e ingresos (CLP) del usuario por mes calendario de Chile, desde la fecha indicada. */
     public List<HistorialMes> historial(int usuario, OffsetDateTime desde) {
         return jdbc.sql("""
-                select to_char(date_trunc('month', fecha at time zone 'America/Santiago'), 'YYYY-MM') as mes,
-                       coalesce(sum(monto) filter (where tipo = 'gasto'), 0)   as gastos,
-                       coalesce(sum(monto) filter (where tipo = 'ingreso'), 0) as ingresos
-                from transacciones
-                where usuario_id = :u and moneda = 'CLP' and fecha >= :desde
+                select to_char(date_trunc('month', t.fecha at time zone 'America/Santiago'), 'YYYY-MM') as mes,
+                       coalesce(sum(greatest(t.monto - coalesce(d.devuelto, 0), 0)) filter (where t.tipo = 'gasto'), 0) as gastos,
+                       coalesce(sum(t.monto) filter (where t.tipo = 'ingreso'), 0) as ingresos
+                from transacciones t
+                left join (select reembolso_de, sum(monto) as devuelto from transacciones
+                           where usuario_id = :u and tipo = 'reembolso' and reembolso_de is not null
+                           group by reembolso_de) d on d.reembolso_de = t.id
+                where t.usuario_id = :u and t.moneda = 'CLP' and t.fecha >= :desde
                 group by 1
                 order by 1
                 """)
@@ -184,11 +216,14 @@ public class GastosRepository {
                 .update();
     }
 
-    /** Ingresos y gastos en CLP del usuario registrados desde una fecha: [ingresos, gastos]. */
+    /**
+     * Plata que entró y salió (CLP) desde una fecha: [entró, salió]. Una devolución vuelve a la cuenta, así que entra;
+     * un traspaso entre cuentas propias no cambia lo que tienes.
+     */
     public BigDecimal[] movimientosDesde(int usuario, OffsetDateTime desde) {
         return jdbc.sql("""
-                select coalesce(sum(monto) filter (where tipo = 'ingreso'), 0) as ingresos,
-                       coalesce(sum(monto) filter (where tipo = 'gasto'), 0)   as gastos
+                select coalesce(sum(monto) filter (where tipo in ('ingreso', 'reembolso')), 0) as ingresos,
+                       coalesce(sum(monto) filter (where tipo = 'gasto'), 0) as gastos
                 from transacciones
                 where usuario_id = :u and moneda = 'CLP' and fecha >= :desde
                 """)

@@ -29,7 +29,7 @@ object CobrosFijos {
         val anteriores = (1L..3L).map { actual.minusMonths(it) }.toSet()
         data class Mov(val nombre: String, val categoria: String?, val monto: Double, val fecha: LocalDate)
         val movs = porMes.values.flatten()
-            .filter { it.esGasto && it.moneda == "CLP" && it.categoria !in DEL_DIA_A_DIA }
+            .filter { it.gastoNeto > 0 && it.moneda == "CLP" && it.categoria !in DEL_DIA_A_DIA }
             .mapNotNull { t ->
                 runCatching { OffsetDateTime.parse(t.fecha).atZoneSameInstant(zona).toLocalDate() }.getOrNull()
                     ?.let { Mov(t.nombreVisible.trim(), t.categoria, t.monto, it) }

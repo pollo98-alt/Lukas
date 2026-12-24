@@ -4,7 +4,7 @@ const assert = require('node:assert');
 const fs = require('fs');
 const path = require('path');
 const {
-  esPaqueteBanco, parsearMonto, limpiarComercio, revisarLimite, GOOGLE_WALLET, BANCO_FALABELLA, BANCO_ESTADO, BANCO_RIPLEY, PREFIJO_FALABELLA, nombreBanco,
+  esPaqueteBanco, parsearMonto, limpiarComercio, revisarLimite, GOOGLE_WALLET, BANCO_FALABELLA, BANCO_ESTADO, BANCO_RIPLEY, BANCOS, PREFIJO_FALABELLA, nombreBanco,
 } = require('./comun.js');
 
 test('apps permitidas: Banco Falabella, Google Wallet y apps con prefijo de Falabella', () => {
@@ -25,8 +25,13 @@ test('la app Android usa la misma lista de apps que n8n', () => {
   assert.ok(kt.includes(`"${GOOGLE_WALLET}"`), 'GOOGLE_WALLET distinto en Kotlin');
   assert.ok(kt.includes(`"${BANCO_FALABELLA}"`), 'BANCO_FALABELLA distinto en Kotlin');
   assert.ok(kt.includes('"com.falabella.falabellaApp"'), 'la tienda Falabella debe estar excluida también en Kotlin');
-  assert.ok(kt.includes(`"${BANCO_ESTADO}"`) && kt.includes('paquete == BANCO_ESTADO'), 'BANCO_ESTADO falta en Kotlin');
-  assert.ok(kt.includes(`"${BANCO_RIPLEY}"`) && kt.includes('paquete == BANCO_RIPLEY'), 'BANCO_RIPLEY falta en Kotlin');
+  // Lista BANCOS: mismos paquetes y mismos nombres en los dos lados
+  const bloque = kt.match(/val BANCOS[^=]*= mapOf\(([\s\S]*?)\n {8}\)/);
+  assert.ok(bloque, 'No encontré BANCOS en NotificacionListener.kt');
+  const constantes = { BANCO_FALABELLA, GOOGLE_WALLET, BANCO_ESTADO, BANCO_RIPLEY };
+  const enKotlin = Object.fromEntries([...bloque[1].matchAll(/(?:"([^"]+)"|([A-Z_]+)) to "([^"]+)"/g)]
+    .map((m) => [m[1] || constantes[m[2]], m[3]]));
+  assert.deepEqual(enKotlin, BANCOS);
   assert.equal(nombreBanco(BANCO_RIPLEY), 'Banco Ripley');
   assert.ok(kt.includes(`Regex("""${PREFIJO_FALABELLA.source}"""`), 'PREFIJO_FALABELLA distinto en Kotlin');
 });
@@ -93,4 +98,13 @@ test('nombre del banco según la app que avisó', () => {
   assert.equal(nombreBanco(BANCO_ESTADO), 'BancoEstado');
   assert.equal(nombreBanco(GOOGLE_WALLET), 'Google Wallet');
   assert.equal(nombreBanco('cl.android'), 'Banco Falabella');
+});
+
+test('bancos de Chile: se aceptan y se guardan con su nombre; las apps de claves no', () => {
+  assert.equal(nombreBanco('cl.santander.smartphone'), 'Santander');
+  assert.equal(nombreBanco('com.falabella.bancoapp'), 'Banco Falabella');
+  for (const p of Object.keys(BANCOS)) assert.equal(esPaqueteBanco(p), true, p);
+  for (const p of ['cl.bci.pass', 'cl.santander.santanderpasschile', 'cl.bci.app.personas.falsa', 'es.bancosantander.apps', 'toString']) {
+    assert.equal(esPaqueteBanco(p), false, p);
+  }
 });

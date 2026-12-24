@@ -67,3 +67,27 @@ test('correo de publicidad con precios de oferta → se ignora', () => {
     '$ 24.990 $ 29.990 Precio Normal VER PRODUCTO > - 17 %. Para recibir nuestros emails agrega novedades@cl.falabella.com', '2026-12-12T18:28:38Z');
   assert.equal(r.error, 'publicidad');
 });
+
+test('la cartola mensual no es un ingreso (guardó uno falso de $300.000)', () => {
+  const r = parsearFalabella('Hola, Carlos. Adjunto en este mail encontrarás tu Cartola del mes de noviembre. Transfiere solo con el ' +
+    'n&#xFA;mero de celular. Si recibes tu sueldo con un abono sobre $300.000 en tu Cuenta tienes beneficios. Debes hacer al menos una compra', null);
+  assert.equal(r.error, 'cartola');
+});
+
+test('publicidad que habla de abonos sin decir que llegó plata → no es ingreso', () => {
+  assert.ok(parsearFalabella('Abre tu cuenta y haz una transferencia. Gana $5.000 al mes', null).error);
+});
+
+test('transferencia entre mis cuentas: es traspaso (ni ingreso ni gasto) en ambos sentidos', () => {
+  const correo = (o, d) => `Aviso de transferencia de fondos entre mis cuentas CARLOS, De acuerdo a tu instrucción se ha realizado la siguiente ` +
+    `transferencia de fondos: Cuenta de origen Producto ${o} Nº de cuenta 1 Cuenta de destino Producto ${d} 2 Monto transferido $50.000 Fecha 11-12-2026 Hora 08:32`;
+  const r = parsearFalabella(correo('Cuenta de Ahorro', 'Cuenta Corriente'), null);
+  assert.deepEqual([r.tipo, r.monto, r.comercio], ['traspaso', 50000, 'Traspaso entre mis cuentas']);
+  assert.equal(parsearFalabella(correo('Cuenta Corriente', 'Cuenta de Ahorro'), null).tipo, 'traspaso');
+});
+
+test('transferencia recibida con "instruído" (así lo escribe el banco): saca el nombre', () => {
+  const r = parsearFalabella('Aviso de transferencia de fondos recibida. Le informamos que hoy, nuestro(a) cliente JUAN PEREZ SOTO ha instruído ' +
+    'una transferencia de fondos a su cuenta con el siguiente detalle: Monto transferencia: $50.000', null);
+  assert.equal(r.comercio, 'JUAN PEREZ SOTO');
+});

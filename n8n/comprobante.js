@@ -128,7 +128,8 @@ function leerComprobante(c, ahora = Date.now()) {
   // sale, así que se guarda como "Transferencia enviada" en vez de descartarla.
   const conNombre = destinatario && /[a-záéíóúñ]{2}/i.test(destinatario) ? destinatario : null;
   const origen = (secOrig >= 0 && valorDe(lineas, ETQ_NOMBRE, secOrig + 1)) || valorDe(lineas, ETQ_ORIGEN);
-  if (conNombre && esPropia(origen, conNombre)) return no('Transferencia a tu propia cuenta: no se cuenta como gasto');
+  // A otra cuenta tuya: se guarda como traspaso (se ve en el historial, no es gasto)
+  const propia = Boolean(conNombre && esPropia(origen, conNombre));
 
   const textoFecha = valorDe(lineas, ETQ_FECHA) || '';
   const f = leerFecha(textoFecha) || leerFecha(plano);
@@ -150,22 +151,22 @@ function leerComprobante(c, ahora = Date.now()) {
   const op = (valorDe(lineas, ETQ_OPERACION) || '').replace(/\D/g, '');
   const origenId = op.length >= 6 ? `transferencia:${op}` : `comprobante:${c.id.slice(5)}`;
 
-  const nombre = conNombre ? limpiarComercio(titulo(conNombre.replace(/\.{2,}$/, ''))) : 'Transferencia enviada';
+  const nombre = propia ? 'Traspaso entre mis cuentas' : conNombre ? limpiarComercio(titulo(conNombre.replace(/\.{2,}$/, ''))) : 'Transferencia enviada';
   const fila = {
     origen_id: origenId,
     origen: 'comprobante',
-    tipo: 'gasto',
+    tipo: propia ? 'traspaso' : 'gasto',
     app_origen: 'comprobante',
     fecha,
     monto: monto.monto,
     moneda: 'CLP',
     comercio: nombre,
-    categoria: 'Transferencias',
+    categoria: propia ? null : 'Transferencias',
     tarjeta: null,
     banco: bancoDe(lineas),
-    descripcion_original: (conNombre ? `Transferencia a ${nombre}` : 'Transferencia (el banco no muestra el destinatario)').slice(0, 500),
+    descripcion_original: (propia ? nombre : conNombre ? `Transferencia a ${nombre}` : 'Transferencia (el banco no muestra el destinatario)').slice(0, 500),
   };
-  const detalle = conNombre ? `Transferencia a ${nombre} · Transferencias`
+  const detalle = propia ? 'Transferencia a tu propia cuenta: no cuenta como gasto' : conNombre ? `Transferencia a ${nombre} · Transferencias`
     : 'Transferencia enviada (el banco no muestra a quién) · Transferencias';
   return { guardar: true, fila, detalle };
 }

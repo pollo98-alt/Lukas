@@ -67,7 +67,7 @@
             </intent-filter>
         </activity>
 
-        <!-- Widget "Saldo disponible" para la pantalla de inicio (opcional: lo agrega el usuario).
+        <!-- Widget "Saldo estimado" para la pantalla de inicio (opcional: lo agrega el usuario).
              No exportado: solo el sistema le envía las actualizaciones. -->
         <receiver
             android:name=".widget.WidgetSaldo"

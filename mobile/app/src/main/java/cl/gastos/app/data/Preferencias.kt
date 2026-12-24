@@ -25,6 +25,10 @@ object Preferencias {
     /** Aviso 2 días antes de un cobro que se repite cada mes (Netflix, gimnasio, cuentas…). */
     val recordatoriosCobros: StateFlow<Boolean> = _recordatoriosCobros
 
+    private val _montosOcultos = MutableStateFlow(false)
+    /** El ojo de Inicio: oculta los montos en toda la app y se recuerda al cerrarla. */
+    val montosOcultos: StateFlow<Boolean> = _montosOcultos
+
     @Synchronized
     fun iniciar(ctx: Context) {
         if (prefs != null) return
@@ -32,8 +36,13 @@ object Preferencias {
         prefs = p
         _corregirMontos.value = p.getBoolean("corregir_montos", false)
         _alertasPresupuesto.value = p.getBoolean("alertas_presupuesto", true)
+        _montosOcultos.value = p.getBoolean("montos_ocultos", false)
         _resumenMensual.value = p.getBoolean("resumen_mensual", true)
         _recordatoriosCobros.value = p.getBoolean("recordatorios_cobros", true)
+    }
+
+    fun cambiarMontosOcultos(ctx: Context, ocultos: Boolean) {
+        iniciar(ctx); prefs!!.edit().putBoolean("montos_ocultos", ocultos).apply(); _montosOcultos.value = ocultos
     }
 
     fun cambiarResumenMensual(ctx: Context, activo: Boolean) {
@@ -50,6 +59,13 @@ object Preferencias {
 
     fun cambiarAlertasPresupuesto(ctx: Context, activo: Boolean) {
         iniciar(ctx); prefs!!.edit().putBoolean("alertas_presupuesto", activo).apply(); _alertasPresupuesto.value = activo
+    }
+
+    /** ¿Ya salió esta alerta? Sirve para marcarla recién cuando de verdad se envió. */
+    @Synchronized
+    fun alertaEnviada(ctx: Context, clave: String): Boolean {
+        iniciar(ctx)
+        return prefs!!.getBoolean("alerta_$clave", false)
     }
 
     /** Para no repetir la misma alerta: devuelve true solo la primera vez que se marca esa clave. */

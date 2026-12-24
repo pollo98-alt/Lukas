@@ -2,16 +2,19 @@ package cl.gastos.app.notificaciones
 
 import android.content.Context
 import android.util.AtomicFile
+import cl.gastos.app.data.Credenciales
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import java.io.File
+import java.time.OffsetDateTime
 
 /**
  * Notificación capturada. estado:
  *  - pendiente  : aún no llega a n8n (sin internet, n8n caído…)
  *  - guardada   : n8n/IA la reconoció como compra y quedó en Supabase
+ *  - unida      : otro aviso ya había registrado la misma compra (cuenta una vez)
  *  - descartada : n8n/IA dijo que no era una compra
  */
 data class Captura(
@@ -25,7 +28,10 @@ data class Captura(
     val detalle: String? = null,
 )
 
-/** Cola persistente en un archivo JSON (pocas capturas al día: no necesita base de datos local). */
+/**
+ * Cola persistente en un archivo JSON (pocas capturas al día: no necesita base de datos local).
+ * Va cifrada con la clave del Android Keystore, porque guarda el texto de los avisos del banco.
+ */
 object AlmacenCapturas {
     private const val MAX_HISTORIAL = 200
     private val gson = Gson()
@@ -41,6 +47,8 @@ object AlmacenCapturas {
             if (archivo != null) return
             archivo = File(ctx.applicationContext.filesDir, "capturas.json")
             _capturas.value = leer()
+            // La versión anterior la guardaba sin cifrar: se vuelve a escribir cifrada de inmediato
+            if (runCatching { sinCifrar(archivo!!.readText()) }.getOrDefault(false)) runCatching { guardar(_capturas.value) }
         }
     }
 
@@ -71,7 +79,7 @@ object AlmacenCapturas {
         val af = AtomicFile(archivo!!)
         val salida = af.startWrite()
         try {
-            salida.write(gson.toJson(final).toByteArray(Charsets.UTF_8))
+            salida.write(codificar(gson.toJson(final), Credenciales::cifrar).toByteArray(Charsets.UTF_8))
             af.finishWrite(salida)
         } catch (e: Exception) {
             af.failWrite(salida)
@@ -84,7 +92,7 @@ object AlmacenCapturas {
         val f = archivo!!
         val af = AtomicFile(f)   // si quedó una escritura a medias, AtomicFile recupera la última versión completa
         return try {
-            gson.fromJson<List<Captura>>(String(af.readFully(), Charsets.UTF_8), tipo).orEmpty()
+            gson.fromJson<List<Captura>>(decodificar(String(af.readFully(), Charsets.UTF_8), ::descifrarConReintento), tipo).orEmpty()
                 // Gson puede dejar campos en null si el archivo viene raro
                 .filter { c -> runCatching { c.id.isNotBlank() && c.estado.isNotBlank() }.getOrDefault(false) }
         } catch (e: java.io.FileNotFoundException) {
@@ -94,6 +102,28 @@ object AlmacenCapturas {
             runCatching { f.copyTo(File(f.parentFile, "capturas.danado.json"), overwrite = true) }
             emptyList()
         }
+    }
+
+    /** El Keystore a veces falla un instante: se intenta 3 veces antes de dar el archivo por dañado. */
+    private fun descifrarConReintento(texto: String): String {
+        repeat(2) { runCatching { return Credenciales.descifrar(texto) }; Thread.sleep(150) }
+        return Credenciales.descifrar(texto)
+    }
+
+    private const val MARCA = "v1:"
+
+    /** Si el teléfono no puede cifrar en ese momento, se guarda igual: perder una compra es peor. Se cifra al próximo guardado. */
+    internal fun codificar(json: String, cifrar: (String) -> String): String =
+        runCatching { MARCA + cifrar(json) }.getOrDefault(json)
+
+    internal fun decodificar(texto: String, descifrar: (String) -> String): String =
+        if (texto.startsWith(MARCA)) descifrar(texto.removePrefix(MARCA)) else texto
+
+    internal fun sinCifrar(texto: String): Boolean = texto.isNotBlank() && !texto.startsWith(MARCA)
+
+    /** Avisos que llevan más de un día sin poder enviarse o leerse: hay que mostrarlos, no solo reintentar en silencio. */
+    fun porRevisar(lista: List<Captura>, ahora: OffsetDateTime = OffsetDateTime.now()): List<Captura> = lista.filter { c ->
+        c.estado == "pendiente" && runCatching { OffsetDateTime.parse(c.recibidaEn).isBefore(ahora.minusHours(24)) }.getOrDefault(false)
     }
 
     /** Todas las pendientes (nunca se borran) y las [max] más recientes del resto, en el mismo orden. */

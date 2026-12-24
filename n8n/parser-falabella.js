@@ -3,7 +3,7 @@
 // Si un correo real no se reconoce, ajusta las expresiones de abajo y vuelve a generar.
 
 // IMPORT-START (generar-workflow.js incrusta aquí comun.js)
-const { parsearMonto } = require('./comun.js');
+const { parsearMonto, elegirMonto, ocultarDatos } = require('./comun.js');
 // IMPORT-END
 
 function limpiarTexto(s) {
@@ -14,6 +14,9 @@ function limpiarTexto(s) {
     .replace(/&nbsp;/gi, ' ').replace(/&amp;/gi, '&').replace(/&#36;/g, '$')
     .replace(/&aacute;/gi, 'á').replace(/&eacute;/gi, 'é').replace(/&iacute;/gi, 'í')
     .replace(/&oacute;/gi, 'ó').replace(/&uacute;/gi, 'ú').replace(/&ntilde;/gi, 'ñ')
+    // "n&#xFA;mero" → "número"
+    .replace(/&#x([0-9a-f]{1,5});/gi, (_, h) => String.fromCodePoint(parseInt(h, 16)))
+    .replace(/&#(\d{1,6});/g, (_, d) => String.fromCodePoint(Math.min(Number(d), 0x10ffff)))
     .replace(/[ \t\r\f\v]+/g, ' ')
     .replace(/\n\s*/g, '\n')
     .trim();
@@ -23,11 +26,28 @@ function parsearFalabella(textoCrudo, fechaCorreo) {
   const texto = limpiarTexto(textoCrudo);
   const plano = texto.replace(/\n/g, ' ');
 
-  if (/rechazad|no (fue|ha sido) aprobad|anulad|revers|devoluci/i.test(plano)) return { error: 'rechazada/anulada' };
+  if (/rechazad|no (fue|ha sido) aprobad/i.test(plano)) return { error: 'rechazada' };
+  // "Se anuló/reversó tu compra", "devolución de tu compra": la base la descuenta de esa compra si la encuentra.
+  // La publicidad también habla de devoluciones ("cambios y devoluciones gratis"): sin una de estas frases se ignora.
+  const anulada = /se (?:ha )?(?:revers[oó]|anul[oó])|(?:devoluci[oó]n|reversa|anulaci[oó]n) de (?:tu|su|la|una) (?:compra|transacci[oó]n)|compra (?:ha sido |fue )?(?:anulada|reversada)/i.test(plano);
+  if (!anulada && /anulad|revers|devoluci/i.test(plano)) return { error: 'anulación o devolución sin compra clara' };
+
+  // La cartola mensual trae saldos, sumas y publicidad: no es un movimiento (una entró como ingreso de $300.000)
+  if (/\b(?:tu|su) cartola\b|cartola (?:del? mes|mensual)|adjunto en este (?:mail|correo)/i.test(plano)) return { error: 'cartola' };
 
   // Transferencias y abonos van antes que el filtro de compras: el HTML puede decir "compra" en el pie o en enlaces
-  if (/transferencia|abono|dep[oó]sito|transferido/i.test(plano)) {
-    const recibida = /a (su|tu) cuenta|has recibido|recibiste|te (ha|han) transferido|abono|dep[oó]sito/i.test(plano);
+  if (!anulada && /transferencia|abono|dep[oó]sito|transferido/i.test(plano)) {
+    if (/entre mis cuentas/i.test(plano)) {
+      // En cualquier sentido es la misma plata: se ve en el historial, pero no es ingreso ni gasto
+      const r = parsearIngreso(plano, fechaCorreo);
+      return r.error ? r : { ...r, tipo: 'traspaso', comercio: 'Traspaso entre mis cuentas' };
+    }
+    // Se pide una frase que diga que la plata LLEGÓ; palabras sueltas ("abono", "tu cuenta") aparecen en la publicidad
+    const recibida = new RegExp([
+      '(?:transferencia|transferido|abono|dep[oó]sito)[^.$]{0,80}\\ba (?:su|tu) cuenta',
+      'transferencia de fondos recibida', 'has recibido', 'recibiste', 'te (?:ha|han) transferido',
+      '(?:abono|dep[oó]sito)[^$]{0,60}\\$',
+    ].join('|'), 'i').test(plano);
     // Las que tú envías no se cuentan (ni gasto ni ingreso); ante la duda también se ignoran
     return recibida ? parsearIngreso(plano, fechaCorreo) : { error: 'transferencia enviada' };
   }
@@ -64,15 +84,18 @@ function parsearFalabella(textoCrudo, fechaCorreo) {
   }
   comercio = (comercio || 'Desconocido').replace(/\s+/g, ' ').replace(/[.,;:]+$/, '').trim().slice(0, 80);
 
+  if (anulada && comercio === 'Desconocido') return { error: 'anulación sin comercio' };
+
   return {
-    tipo: 'gasto',
+    tipo: anulada ? 'reembolso' : 'gasto',
+    ...(anulada ? { anulacion: true } : {}),
     fecha: extraerFecha(plano, fechaCorreo),
     monto: monto.monto,
     moneda: monto.moneda,
     comercio,
     tarjeta,
     banco: 'Banco Falabella',
-    descripcion_original: plano.slice(0, 500),
+    descripcion_original: ocultarDatos(plano).slice(0, 500),
   };
 }
 
@@ -80,7 +103,7 @@ function parsearFalabella(textoCrudo, fechaCorreo) {
 function parsearIngreso(plano, fechaCorreo) {
   const monto = extraerMonto(plano);
   if (!monto) return { error: 'transferencia sin monto' };
-  const r = plano.match(/cliente\s+(.+?)\s+ha\s+(?:instruido|realizado)/i)
+  const r = plano.match(/cliente\s+(.+?)\s+ha\s+(?:instru[ií]do|realizado)/i)
          || plano.match(/(?:de|desde)\s+([A-ZÁÉÍÓÚÑ][A-ZÁÉÍÓÚÑ.\s]{2,60}?)\s+(?:te|ha|por)\b/)
          || plano.match(/(?:remitente|origen|nombre)\s*:?\s*([A-ZÁÉÍÓÚÑa-záéíóúñ.\s]{3,60}?)(?=\s+(?:rut|banco|cuenta|monto)\b)/i);
   const remitente = (r ? r[1] : 'Transferencia recibida').replace(/\s+/g, ' ').trim().slice(0, 80);
@@ -92,12 +115,14 @@ function parsearIngreso(plano, fechaCorreo) {
     comercio: remitente,
     tarjeta: null,
     banco: 'Banco Falabella',
-    descripcion_original: plano.slice(0, 500),
+    descripcion_original: ocultarDatos(plano).slice(0, 500),
   };
 }
 
-/** Monto: primero el que está junto a "compra/cargo/monto/total", si no, el primero del texto. */
+/** Monto: el único que no es saldo, cupo ni comisión; si hay varios, el que está junto a "compra/cargo/monto/total", si no, el primero del texto. */
 function extraerMonto(plano) {
+  const claro = elegirMonto(plano);
+  if (claro) return claro;
   const reMonto = /(US\$|USD|\$)\s?([\d.,]*\d)/;
   const cerca = plano.match(new RegExp('(?:compra|cargo|monto|total)[^$]{0,40}?' + reMonto.source, 'i'));
   const m = cerca ? [cerca[0], cerca[1], cerca[2]] : plano.match(reMonto);

@@ -35,12 +35,12 @@ fun PantallaConexion(puedeCancelar: Boolean, alTerminar: () -> Unit) {
         Text("Conexión", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
         Text(
             "Pega las claves de este teléfono. Quedan cifradas en el teléfono y no se respaldan. " +
-                "Si se pierde o te roban el teléfono, revócalas en Render y n8n.",
+                "Si se pierde o te roban el teléfono, avísale a quien te las dio para que las anule.",
             style = MaterialTheme.typography.bodyMedium,
         )
-        CampoSecreto("API key (Render)", apiKey) { apiKey = it }
-        CampoSecreto("Token de notificaciones (n8n)", tokenNotif) { tokenNotif = it }
-        CampoSecreto("Token del asistente (n8n)", tokenChat) { tokenChat = it }
+        CampoSecreto("Clave del servidor", apiKey) { apiKey = it }
+        CampoSecreto("Clave de notificaciones", tokenNotif) { tokenNotif = it }
+        CampoSecreto("Clave del asistente", tokenChat) { tokenChat = it }
         error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = {

@@ -45,21 +45,23 @@ object AlertasPresupuesto {
         val r = runCatching { ApiClient.api.resumen(null) }.getOrNull() ?: return
         for ((cat, umbral, montos) in umbrales(r)) {
             // Clave por mes, categoría y umbral: el aviso del 80% y el del 100% salen una vez cada uno
-            if (!Preferencias.marcarAlertaNueva(ctx, "${r.mes}_${cat}_$umbral")) continue
+            val clave = "${r.mes}_${cat}_$umbral"
+            if (Preferencias.alertaEnviada(ctx, clave)) continue
             val (total, presupuesto) = montos
-            avisar(ctx, cat,
+            val enviada = avisar(ctx, cat,
                 if (umbral >= 100) "Te pasaste del presupuesto en $cat"
-                else "Llevas el 80% de tu presupuesto en $cat",
+                else "Llevas el ${(total / presupuesto * 100).toInt()}% de tu presupuesto en $cat",
                 if (umbral >= 100) "Vas en $${clp.format(total.toLong())} de $${clp.format(presupuesto.toLong())} este mes " +
                     "(+$${clp.format((total - presupuesto).toLong())})."
                 else "Te quedan $${clp.format((presupuesto - total).toLong())} de $${clp.format(presupuesto.toLong())} este mes.")
+            if (enviada) Preferencias.marcarAlertaNueva(ctx, clave)
         }
     }
 
-    private fun avisar(ctx: Context, categoria: String, titulo: String, texto: String) {
+    private fun avisar(ctx: Context, categoria: String, titulo: String, texto: String): Boolean {
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) return
+        ) return false
         val nm = ctx.getSystemService(NotificationManager::class.java)
         if (nm.getNotificationChannel(CANAL) == null) {
             nm.createNotificationChannel(NotificationChannel(CANAL, "Alertas de presupuesto",
@@ -79,6 +81,6 @@ object AlertasPresupuesto {
             .setPublicVersion(NotificationCompat.Builder(ctx, CANAL).setSmallIcon(R.drawable.ic_stat_gastos)
                 .setContentTitle("Alerta de presupuesto").setContentText("Desbloquea para ver el detalle").build())
             .build()
-        runCatching { NotificationManagerCompat.from(ctx).notify(("presupuesto_$categoria").hashCode(), n) }
+        return runCatching { NotificationManagerCompat.from(ctx).notify(("presupuesto_$categoria").hashCode(), n) }.isSuccess
     }
 }

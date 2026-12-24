@@ -99,11 +99,12 @@ object ApiDemo : GastosApi {
                 comercio = m.comercio, categoria = m.categoria, tarjeta = m.tarjeta,
                 tipo = if (m.ingreso) "ingreso" else "gasto", nombre = m.nombre, origen = "notificacion",
             )
-        }.plus(extras.filter { YearMonth.from(OffsetDateTime.parse(it.fecha)) == mes }).sortedByDescending { it.fecha }
+        }.plus(extras.filter { YearMonth.from(OffsetDateTime.parse(it.fecha)) == mes }).filter { it.id !in borrados }.sortedByDescending { it.fecha }
     }
 
     /** Movimientos agregados a mano en la demo (solo en memoria: se pierden al cerrar la app). */
     private val extras = mutableListOf<Transaccion>()
+    private val borrados = mutableSetOf<Long>()
 
     override suspend fun agregarMovimiento(body: NuevoMovimiento) {
         val fecha = body.fecha ?: OffsetDateTime.now(zona).toString()
@@ -114,6 +115,7 @@ object ApiDemo : GastosApi {
 
     override suspend fun borrarMovimiento(id: Long) {
         extras.removeAll { it.id == id }
+        borrados += id
     }
 
     private fun mesDe(mes: String?): YearMonth = mes?.let { runCatching { YearMonth.parse(it) }.getOrNull() } ?: YearMonth.now(zona)
@@ -176,7 +178,7 @@ object ApiDemo : GastosApi {
         return recs
     }
 
-    override suspend fun transacciones(mes: String?, pagosTarjeta: Boolean): List<Transaccion> = movimientos(mesDe(mes))
+    override suspend fun transacciones(mes: String?, pagosTarjeta: Boolean, traspasos: Boolean): List<Transaccion> = movimientos(mesDe(mes))
 
     override suspend fun categorias(): List<Categoria> =
         NOMBRES_CATEGORIAS.map { Categoria(it, PRESUPUESTOS[it], it in ESENCIALES) }
@@ -213,6 +215,9 @@ object ApiDemo : GastosApi {
     // En la demo los cambios no se guardan (no hay servidor): se aceptan y listo
     override suspend fun cambiarPresupuesto(nombre: String, body: CambioPresupuesto) {}
     override suspend fun cambiarCategoria(id: Long, body: CambioCategoria) = CategoriaCambiada()
+    override suspend fun cambiarTipo(id: Long, body: CambioTipo) {}
+    override suspend fun resolverDuplicado(id: Long, body: RespuestaDuplicado) {}
+    override suspend fun separar(id: Long) {}
     override suspend fun corregirMonto(id: Long, body: CambioMonto) {}
     override suspend fun fijarSaldo(body: CambioSaldo): Saldo = saldo()
 
@@ -224,7 +229,7 @@ object ApiDemo : GastosApi {
         val p = pregunta.lowercase()
         return when {
             Regex("saldo|plata|tengo|disponible|queda").containsMatchIn(p) ->
-                "Hoy tienes ${pesos(s.saldo ?: 0.0)} disponibles (es el saldo de Inicio). Desde el 1 del mes recibiste " +
+                "Hoy tienes cerca de ${pesos(s.saldo ?: 0.0)} (es el saldo estimado de Inicio). Desde el 1 del mes recibiste " +
                     "${pesos(s.ingresos)} y gastaste ${pesos(s.gastos)}."
             else -> {
                 val comida = r.porCategoria.orEmpty().firstOrNull { it.categoria == "Comida y delivery" }

@@ -4,6 +4,10 @@ import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.*
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -33,6 +37,11 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.vectorResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -46,12 +55,13 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle
 
-private data class Pestana(val titulo: String, val icono: ImageVector)
+/** icono: uno de Material, o el dibujo de res/drawable. */
+private data class Pestana(val titulo: String, val icono: ImageVector? = null, val dibujo: Int = 0)
 
 private val PESTANAS = listOf(
     Pestana("Inicio", Icons.Filled.Home),
-    Pestana("Gráficos", Icons.Filled.DateRange),
-    Pestana("Asistente", Icons.Filled.Face),
+    Pestana("Gráficos", dibujo = cl.gastos.app.R.drawable.ic_graficos),
+    Pestana("Asistente", dibujo = cl.gastos.app.R.drawable.ic_chat),
     Pestana("Historial", Icons.AutoMirrored.Filled.List),
     Pestana("Actividad", Icons.Filled.Notifications),
 )
@@ -59,6 +69,7 @@ private val PESTANAS = listOf(
 fun nombreMes(mes: java.time.YearMonth): String =
     mes.month.getDisplayName(TextStyle.FULL, esCL).replaceFirstChar { it.uppercase() }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AppGastos(vm: GastosViewModel = viewModel()) {
     TemaGastos {
@@ -100,22 +111,24 @@ fun AppGastos(vm: GastosViewModel = viewModel()) {
             return@TemaGastos
         }
 
+        val fondo = MaterialTheme.colorScheme.background
+        // En Historial no: los títulos de día quedan fijos con fondo liso y se verían como un parche
+        val resplandor = Marca.sombra.copy(alpha = if (tab == 3) 0f else if (isSystemInDarkTheme()) 0.28f else 0.10f)
         Scaffold(
-            containerColor = MaterialTheme.colorScheme.background,
+            modifier = Modifier.background(fondo).drawBehind {
+                drawRect(Brush.radialGradient(listOf(resplandor, Color.Transparent),
+                    center = Offset(size.width / 2f, 0f), radius = size.height * 0.55f))
+            },
+            containerColor = Color.Transparent,
+            contentColor = MaterialTheme.colorScheme.onBackground,   // sin esto, sobre transparente el texto sale negro
             topBar = { BarraSuperior(tab, estado, vm) { viendoAjustes = true } },
             snackbarHost = { SnackbarHost(avisos) },
-            // Botón para agregar un gasto o ingreso a mano (efectivo, transferencias que no avisan)
-            floatingActionButton = {
-                androidx.compose.animation.AnimatedVisibility(visible = tab == 0 || tab == 3,
-                    enter = androidx.compose.animation.scaleIn(spring(dampingRatio = 0.6f)) + androidx.compose.animation.fadeIn(),
-                    exit = androidx.compose.animation.scaleOut() + androidx.compose.animation.fadeOut()) {
-                    ExtendedFloatingActionButton(onClick = { agregando = true },
-                        icon = { Icon(Icons.Filled.Add, null) }, text = { Text("Agregar") })
-                }
-            },
             bottomBar = {
-                // Barra flotante en cápsula: la pestaña elegida se estira y muestra su nombre
-                BarraNavegacion(PESTANAS.map { it.titulo }, PESTANAS.map { it.icono }, tab) { tab = it }
+                // Mientras se escribe se esconde: el teclado ya ocupa media pantalla
+                if (!WindowInsets.isImeVisible) ZonaInferior {
+                    BarraNavegacion(PESTANAS.map { it.titulo },
+                        PESTANAS.map { it.icono ?: ImageVector.vectorResource(it.dibujo) }, tab) { tab = it }
+                }
             },
         ) { pad ->
             // consumeWindowInsets: el espacio de la barra de navegación ya está en "pad"; sin esto, el chat
@@ -126,10 +139,11 @@ fun AppGastos(vm: GastosViewModel = viewModel()) {
                 cl.gastos.app.notificaciones.Avisos.registros.emit(
                     cl.gastos.app.notificaciones.Avisos.Registro("compra", "STARBUCKS COSTANERA · Comida y delivery"))
             }
-            Box(Modifier.padding(pad).consumeWindowInsets(pad).fillMaxSize()) {
+            Box(Modifier.padding(pad).consumeWindowInsets(pad).imePadding().fillMaxSize()) {
             Column(Modifier.fillMaxSize()) {
                 AvisoErrorAnterior()
                 AvisoPermisoNotificaciones()
+                if (tab != 4) AvisoPorRevisar { tab = 4 }
                 // Transición entre pestañas: se desliza hacia el lado al que te mueves y se desvanece
                 androidx.compose.animation.AnimatedContent(
                     targetState = tab,
@@ -146,13 +160,14 @@ fun AppGastos(vm: GastosViewModel = viewModel()) {
                     label = "pestaña",
                 ) { pestana ->
                     when (pestana) {
-                        2 -> PantallaAsistente(estado, vm::preguntar, vm::limpiarChat, vm::cambiarChat, vm::respuestaEscrita)
+                        2 -> PantallaAsistente(estado, vm::preguntar, vm::reintentarPregunta, vm::limpiarChat, vm::cambiarChat, vm::respuestaEscrita)
                         4 -> PantallaCapturas()
                         else -> ConDatos(estado, vm::cargar) { s ->
                             when (pestana) {
                                 0 -> PantallaInicio(s, vm::cambiarPresupuesto, vm::fijarSaldo, vm::avisar)
                                 1 -> PantallaGraficos(s)
-                                else -> PantallaMovimientos(s, vm::recategorizar, vm::corregirMonto, vm::borrarMovimiento, vm::avisar)
+                                else -> PantallaMovimientos(s, vm::recategorizar, vm::corregirMonto, vm::borrarMovimiento, vm::avisar,
+                                    vm::resolverDuplicado, vm::separar, vm::cambiarTipo) { agregando = true }
                             }
                         }
                     }
@@ -164,7 +179,8 @@ fun AppGastos(vm: GastosViewModel = viewModel()) {
         }
         if (agregando) {
             DialogoMovimiento(estado.categorias, onCerrar = { agregando = false }) { tipo, monto, descripcion, categoria, fecha ->
-                vm.agregarMovimiento(tipo, monto, descripcion, categoria, fecha); agregando = false
+                // Dos toques muy rápidos en "Agregar" no deben guardar dos movimientos
+                if (agregando) { agregando = false; vm.agregarMovimiento(tipo, monto, descripcion, categoria, fecha) }
             }
         }
     }
@@ -173,40 +189,45 @@ fun AppGastos(vm: GastosViewModel = viewModel()) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun BarraSuperior(tab: Int, estado: EstadoUi, vm: GastosViewModel, abrirAjustes: () -> Unit) {
-    val colores = TopAppBarDefaults.centerAlignedTopAppBarColors(containerColor = MaterialTheme.colorScheme.background)
+    val colores = TopAppBarDefaults.centerAlignedTopAppBarColors(containerColor = Color.Transparent)
     if (tab in listOf(0, 1, 3)) {
-        CenterAlignedTopAppBar(
+        val angosta = faltaAncho()
+        TopAppBar(
             colors = colores,
             title = {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    // El mes cambia deslizándose hacia arriba/abajo según avanzas o retrocedes
-                    androidx.compose.animation.AnimatedContent(
-                        targetState = estado.mes,
-                        transitionSpec = {
-                            val dir = if (targetState > initialState) 1 else -1
-                            (androidx.compose.animation.slideInVertically(tween(280, easing = Suave)) { it * dir } +
-                                androidx.compose.animation.fadeIn(tween(220)))
-                                .togetherWith(
-                                    androidx.compose.animation.slideOutVertically(tween(220)) { -it * dir } +
-                                        androidx.compose.animation.fadeOut(tween(160))
-                                )
-                        },
-                        label = "mes",
-                    ) { m ->
-                        Text("${nombreMes(m)} ${m.year}", style = MaterialTheme.typography.titleMedium)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    // Las dos flechas van pegadas al mes que cambian (antes "siguiente" estaba entre Actualizar y Ajustes)
+                    IconButton(onClick = { vm.cambiarMes(-1) }) { Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "Mes anterior") }
+                    Column(Modifier.weight(1f, fill = false), horizontalAlignment = Alignment.CenterHorizontally) {
+                        // El mes cambia deslizándose hacia arriba/abajo según avanzas o retrocedes
+                        androidx.compose.animation.AnimatedContent(
+                            targetState = estado.mes,
+                            transitionSpec = {
+                                val dir = if (targetState > initialState) 1 else -1
+                                (androidx.compose.animation.slideInVertically(tween(280, easing = Suave)) { it * dir } +
+                                    androidx.compose.animation.fadeIn(tween(220)))
+                                    .togetherWith(
+                                        androidx.compose.animation.slideOutVertically(tween(220)) { -it * dir } +
+                                            androidx.compose.animation.fadeOut(tween(160))
+                                    )
+                            },
+                            label = "mes",
+                        ) { m ->
+                            // Sin espacio, "Dic 2026" en vez de "Diciembre…"
+                            Text("${if (angosta) nombreMes(m).take(3) else nombreMes(m)} ${m.year}", style = MaterialTheme.typography.titleMedium,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        Text(estado.actualizado?.let { "Actualizado ${it.format(DateTimeFormatter.ofPattern("HH:mm"))}".replace("Actualizado", if (angosta) "Act." else "Actualizado") } ?: "Lukas",
+                            style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    Text("Lukas", style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    IconButton(onClick = { vm.cambiarMes(1) }, enabled = estado.mes < java.time.YearMonth.now()) {
+                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Mes siguiente")
+                    }
                 }
-            },
-            navigationIcon = {
-                IconButton(onClick = { vm.cambiarMes(-1) }) { Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "Mes anterior") }
             },
             actions = {
-                IconButton(onClick = { vm.cambiarMes(1) }, enabled = estado.mes < java.time.YearMonth.now()) {
-                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Mes siguiente")
-                }
-                IconButton(onClick = vm::cargar) { Icon(Icons.Filled.Refresh, "Actualizar") }
+                IconButton(onClick = vm::cargar, enabled = !estado.cargando) { Icon(Icons.Filled.Refresh, "Actualizar") }
                 IconButton(onClick = abrirAjustes) { Icon(Icons.Filled.Settings, "Ajustes") }
             },
         )
@@ -256,50 +277,21 @@ private fun ConDatos(estado: EstadoUi, reintentar: () -> Unit, contenido: @Compo
     }
 }
 
-@Composable
-fun EstadoVacio(emoji: String, titulo: String, detalle: String, accion: String? = null, onAccion: () -> Unit = {}) {
-    Column(Modifier.fillMaxSize().padding(32.dp), verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(emoji, fontSize = 48.sp)
-        Spacer(Modifier.height(12.dp))
-        Text(titulo, style = MaterialTheme.typography.titleMedium)
-        Spacer(Modifier.height(4.dp))
-        Text(detalle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-        if (accion != null) {
-            Spacer(Modifier.height(16.dp))
-            FilledTonalButton(onClick = onAccion) { Text(accion) }
-        }
-    }
-}
-
-@Composable
-fun Seccion(titulo: String, modifier: Modifier = Modifier, accion: (@Composable () -> Unit)? = null) {
-    Row(modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(titulo, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-        accion?.invoke()
-    }
-}
-
-@Composable
-fun Tarjeta(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
-    Card(
-        modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-    ) { Column(Modifier.padding(16.dp), content = content) }
-}
-
-@Composable
-fun BurbujaEmoji(emoji: String, color: Color, tamano: Int = 40, intensidad: Float = 0.16f) {
-    Box(
-        Modifier.size(tamano.dp).clip(CircleShape).background(color.copy(alpha = intensidad)),
-        contentAlignment = Alignment.Center,
-    ) { Text(emoji, fontSize = (tamano * 0.45).sp) }
-}
-
 // ---------------------------------------------------------------- Inicio
+
+/**
+ * Gasto en pesos de cada uno de los últimos 7 días, terminando hoy. Solo para el mes en curso y sin salirse de él:
+ * los movimientos del mes anterior no están cargados y se verían como días sin gasto.
+ */
+fun gastoUltimosDias(movimientos: List<Transaccion>, mes: java.time.YearMonth, hoy: LocalDate, zona: ZoneId): List<Double> {
+    if (java.time.YearMonth.from(hoy) != mes) return emptyList()
+    val n = minOf(7, hoy.dayOfMonth)
+    if (n < 2) return emptyList()
+    val porDia = movimientos.filter { it.moneda == "CLP" }.groupBy {
+        runCatching { OffsetDateTime.parse(it.fecha).atZoneSameInstant(zona).toLocalDate() }.getOrNull()
+    }
+    return (n - 1 downTo 0).map { atras -> porDia[hoy.minusDays(atras.toLong())]?.sumOf { it.gastoNeto } ?: 0.0 }
+}
 
 @Composable
 private fun PantallaInicio(estado: EstadoUi, cambiarPresupuesto: (String, Double?) -> Unit, fijarSaldo: (Double) -> Unit,
@@ -309,12 +301,12 @@ private fun PantallaInicio(estado: EstadoUi, cambiarPresupuesto: (String, Double
     var nuevaMeta by remember { mutableStateOf(false) }
     var aportando by remember { mutableStateOf<Meta?>(null) }
     if (nuevaMeta) DialogoNuevaMeta(onCerrar = { nuevaMeta = false }) { nombre, objetivo, fecha ->
-        Metas.agregar(nombre, objetivo, fecha); nuevaMeta = false; avisar("Meta creada: $nombre")
+        if (nuevaMeta) { nuevaMeta = false; Metas.agregar(nombre, objetivo, fecha); avisar("Meta creada: $nombre") }
     }
     aportando?.let { m ->
         DialogoAportar(m, onCerrar = { aportando = null },
-            onAportar = { monto -> Metas.aportar(m.id, monto); aportando = null
-                avisar(if (monto > 0) "Aportaste ${clp(monto.toDouble())} a ${m.nombre}" else "Sacaste ${clp(-monto.toDouble())} de ${m.nombre}") },
+            onAportar = { monto -> if (aportando != null) { aportando = null; Metas.aportar(m.id, monto)
+                avisar(if (monto > 0) "Aportaste ${clp(monto.toDouble())} a ${m.nombre}" else "Sacaste ${clp(-monto.toDouble())} de ${m.nombre}") } },
             onBorrar = { Metas.borrar(m.id); aportando = null; avisar("Meta borrada") })
     }
     var verTodos by rememberSaveable { mutableStateOf(false) }
@@ -358,10 +350,15 @@ private fun PantallaInicio(estado: EstadoUi, cambiarPresupuesto: (String, Double
         }
     }
 
-    // Ojo para ocultar los montos (por si alguien mira la pantalla), como en las billeteras de 21st.dev
-    var oculto by rememberSaveable { mutableStateOf(false) }
+    // Ojo para ocultar los montos en toda la app (por si alguien mira la pantalla). Se recuerda al cerrarla
+    val oculto = montosOcultos
+    val ctxOjo = androidx.compose.ui.platform.LocalContext.current
     LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item { Box(Modifier.entradaEscalonada(0)) { TarjetaPrincipal(r, estado.mes, oculto) { oculto = !oculto } } }
+        item { Box(Modifier.entradaEscalonada(0)) { TarjetaPrincipal(r, estado.mes, oculto,
+            gastoUltimosDias(estado.transacciones, estado.mes, LocalDate.now(), ZoneId.systemDefault())) {
+            montosOcultos = !oculto
+            cl.gastos.app.data.Preferencias.cambiarMontosOcultos(ctxOjo, !oculto)
+        } } }
         item { Box(Modifier.entradaEscalonada(1)) { TarjetaSaldo(estado.saldo, oculto) { ajustandoSaldo = true } } }
 
         // Siempre 2 consejos: el personalizado más importante + un consejo financiero del día ("Ver todos" muestra el resto)
@@ -399,45 +396,48 @@ private fun PantallaInicio(estado: EstadoUi, cambiarPresupuesto: (String, Double
         if (estado.mes == java.time.YearMonth.now()) {
             item(key = "cobros") { Box(Modifier.entradaEscalonada(5)) { SeccionCobros(estado.cobros) } }
         }
-
-        item { Spacer(Modifier.height(88.dp)) }   // espacio para el botón "Agregar"
     }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun TarjetaPrincipal(r: ResumenMes, mes: java.time.YearMonth, oculto: Boolean, alternarOculto: () -> Unit) {
+private fun TarjetaPrincipal(r: ResumenMes, mes: java.time.YearMonth, oculto: Boolean, dias: List<Double>, alternarOculto: () -> Unit) {
     // Degradado que se desplaza lentamente (da vida a la tarjeta sin distraer)
     val onda = rememberInfiniteTransition(label = "onda")
     val desplaz = onda.animateFloat(0f, 600f, infiniteRepeatable(tween(7000, easing = LinearEasing), RepeatMode.Reverse), label = "d")
     // Dos círculos de luz que flotan despacio, como en las tarjetas de billetera de 21st.dev
     val flota = onda.animateFloat(0f, 1f, infiniteRepeatable(tween(9000, easing = Suave), RepeatMode.Reverse), label = "f")
-    val colores = remember { listOf(Color(0xFF1C5CAB), Color(0xFF2A78D6), Color(0xFF1BAF7A).copy(alpha = 0.9f)) }
     // El valor animado se lee solo al dibujar (drawBehind): se repinta el fondo sin recomponer la tarjeta (ahorra batería)
-    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp)).drawBehind {
+    Box(Modifier.fillMaxWidth()
+        .shadow(18.dp, Forma.principal, ambientColor = Marca.sombra, spotColor = Marca.sombra)
+        .border(1.dp, Color.White.copy(alpha = 0.22f), Forma.principal)
+        .clip(Forma.principal).drawBehind {
         val d = desplaz.value
         val f = flota.value
-        drawRect(Brush.linearGradient(colores, start = Offset(d - 300f, 0f), end = Offset(d + 900f, 700f)))
-        drawCircle(Color.White.copy(alpha = 0.10f), radius = size.width * 0.42f,
+        drawRect(Brush.linearGradient(Marca.degradado, start = Offset(d - 300f, 0f), end = Offset(d + 900f, 700f)))
+        drawCircle(Marca.luz1, radius = size.width * 0.42f,
             center = Offset(size.width * (0.95f - 0.08f * f), size.height * (0.05f + 0.10f * f)))
-        drawCircle(Color.White.copy(alpha = 0.07f), radius = size.width * 0.28f,
+        drawCircle(Marca.luz2, radius = size.width * 0.28f,
             center = Offset(size.width * (0.70f + 0.10f * f), size.height * (1.02f - 0.08f * f)))
     }.padding(20.dp)) {
         Column {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Gastado en ${nombreMes(mes).lowercase(esCL)}", color = Color.White.copy(alpha = 0.85f),
+                Text("Gastado en ${nombreMes(mes).lowercase(esCL)}", color = Color.White,
                     style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
-                // Ojo: oculta o muestra los montos de Inicio
+                // Ojo: oculta o muestra los montos de toda la app
                 val (fuenteOjo, reboteOjo) = rememberRebote()
-                Box(Modifier.then(reboteOjo).size(36.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.16f))
+                Box(Modifier.then(reboteOjo).size(48.dp).clip(CircleShape)
                     .clickable(interactionSource = fuenteOjo, indication = androidx.compose.foundation.LocalIndication.current,
-                        onClickLabel = if (oculto) "Mostrar montos" else "Ocultar montos", onClick = alternarOculto),
+                        role = Role.Button, onClick = alternarOculto),
                     contentAlignment = Alignment.Center) {
-                    androidx.compose.animation.Crossfade(oculto, label = "ojo") { o -> Text(if (o) "🙈" else "👀", fontSize = 16.sp) }
+                    androidx.compose.animation.Crossfade(oculto, Modifier.clip(CircleShape).background(Marca.velo).padding(9.dp), label = "ojo") { o ->
+                        Icon(painterResource(if (o) cl.gastos.app.R.drawable.ic_ojo_cerrado else cl.gastos.app.R.drawable.ic_ojo),
+                            if (o) "Mostrar montos" else "Ocultar montos", Modifier.size(20.dp), tint = Color.White)
+                    }
                 }
             }
             // El total "cuenta" desde 0 al abrir y desde el valor anterior al cambiar de mes
-            MontoOcultable(clp(montoAnimado(r.total)), oculto, color = Color.White, estilo = MaterialTheme.typography.displaySmall)
+            MontoOcultable(clpReal(montoAnimado(r.total)), oculto, color = Color.White, estilo = MaterialTheme.typography.displaySmall)
             Spacer(Modifier.height(4.dp))
             // FlowRow: si las etiquetas no caben en una línea pasan a la siguiente (con 3 etiquetas, la última
             // quedaba aplastada en una franja vertical de una letra por línea)
@@ -448,17 +448,24 @@ private fun TarjetaPrincipal(r: ResumenMes, mes: java.time.YearMonth, oculto: Bo
                     Etiqueta((if (it > 0) "▲ " else "▼ ") + "${"%.0f".format(esCL, kotlin.math.abs(it))}% vs $anterior" +
                         if (mes == java.time.YearMonth.now()) " a esta fecha" else "")
                 }
-                if (r.proyeccionCierre > r.total && !oculto) Etiqueta("Proyección ${clp(r.proyeccionCierre)}")
                 r.cantidadTransferencias?.takeIf { it > 0 }?.let {
                     Etiqueta("💸 $it ${if (it == 1) "transferencia" else "transferencias"}")
                 }
             }
+            if (dias.any { it > 0 }) BarrasDias(dias)
             Spacer(Modifier.height(16.dp))
-            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color.White.copy(alpha = 0.14f)).padding(12.dp)) {
-                MiniDato("Recibido", if (oculto) "••••" else "+" + clp(montoAnimado(r.totalIngresos ?: 0.0, retrasoMs = 150)), Modifier.weight(1f))
-                // Antes "Neto del mes" (recibido − gastado): parecía plata disponible y no lo es. El saldo real está abajo.
-                MiniDato("Gastado", if (oculto) "••••" else clp(montoAnimado(r.total, retrasoMs = 150)), Modifier.weight(1f))
-                MiniDato("Compras", "${r.cantidadCompras ?: r.cantidadTransacciones}", Modifier.weight(1f))
+            val datos = listOfNotNull(
+                "Recibido" to if (oculto) "••••" else "+" + clp(montoAnimado(r.totalIngresos ?: 0.0, retrasoMs = 150)),
+                // Lo gastado ya es el número grande de arriba: aquí va hacia dónde vas a fin de mes
+                ("A fin de mes" to if (oculto) "••••" else "≈ " + clp(r.proyeccionCierre)).takeIf { r.proyeccionCierre > r.total },
+                "Compras" to "${r.cantidadCompras ?: r.cantidadTransacciones}",
+            )
+            val panel = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Marca.velo).padding(Espacio.m)
+            // Lado a lado solo si caben; con montos largos, pantalla chica o letra grande van uno bajo otro
+            if (faltaAncho() || datos.any { it.second.length > 13 }) Column(panel, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                datos.forEach { (titulo, valor) -> MiniDatoFila(titulo, valor) }
+            } else Row(panel, horizontalArrangement = Arrangement.spacedBy(Espacio.s)) {
+                datos.forEachIndexed { i, (titulo, valor) -> MiniDato(titulo, valor, Modifier.weight(if (i == datos.lastIndex) 0.8f else 1.2f)) }
             }
         }
     }
@@ -477,23 +484,66 @@ private fun MontoOcultable(texto: String, oculto: Boolean, color: Color, estilo:
                     androidx.compose.animation.fadeOut(tween(160)))
         },
         label = "monto",
-    ) { o -> Text(if (o) "$ ••••••" else texto, color = color, style = estilo, fontWeight = peso) }
+    ) { o ->
+        // Un monto nunca se parte en dos líneas: si no cabe (letra grande, pantalla chica), se achica
+        Text(if (o) "$ ••••••" else texto, color = color, style = estilo, fontWeight = peso, maxLines = 1,
+            autoSize = TextAutoSize.StepBased(minFontSize = 16.sp, maxFontSize = estilo.fontSize))
+    }
+}
+
+/**
+ * Alto de cada barra (de 0 a 1). Usa la raíz cuadrada: un día muy grande no deja a los demás como rayitas.
+ * El orden se respeta, pero las alturas no son proporcionales exactas.
+ */
+fun alturaBarra(gasto: Double, maximo: Double): Float =
+    if (maximo <= 0 || gasto <= 0) 0.08f else kotlin.math.sqrt(gasto / maximo).toFloat().coerceIn(0.14f, 1f)
+
+private val LETRA_DIA = listOf("L", "M", "M", "J", "V", "S", "D")
+
+/** Lo gastado cada día, con hoy en turquesa. Solo muestra la forma: no escribe montos. */
+@Composable
+private fun BarrasDias(dias: List<Double>) {
+    val maximo = dias.max()
+    val hoy = LocalDate.now()
+    Row(Modifier.fillMaxWidth().padding(top = Espacio.m).clearAndSetSemantics { },
+        horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        dias.forEachIndexed { i, gasto ->
+            val esHoy = i == dias.lastIndex
+            Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                Box(Modifier.height(48.dp).fillMaxWidth(), contentAlignment = Alignment.BottomCenter) {
+                    Box(Modifier.fillMaxWidth().fillMaxHeight(alturaBarra(gasto, maximo)).clip(RoundedCornerShape(8.dp))
+                        .background(if (esHoy) SolidColor(Marca.turquesa)
+                            else Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.85f), Color.White.copy(alpha = 0.3f)))))
+                }
+                Text(if (esHoy) "Hoy" else LETRA_DIA[hoy.minusDays((dias.lastIndex - i).toLong()).dayOfWeek.value - 1],
+                    color = Color.White, style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false,
+                    fontWeight = if (esHoy) FontWeight.Bold else FontWeight.Medium)
+            }
+        }
+    }
 }
 
 @Composable
 private fun Etiqueta(texto: String) {
     Text(texto, color = Color.White, style = MaterialTheme.typography.labelMedium, maxLines = 1,
-        modifier = Modifier.clip(RoundedCornerShape(50)).background(Color.White.copy(alpha = 0.18f))
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.clip(Forma.pastilla).background(Marca.velo)
             .padding(horizontal = 10.dp, vertical = 4.dp))
 }
 
 @Composable
 private fun MiniDato(titulo: String, valor: String, modifier: Modifier) {
     Column(modifier) {
-        Text(titulo, color = Color.White.copy(alpha = 0.8f), style = MaterialTheme.typography.labelSmall)
+        Text(titulo, color = Color.White, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text(valor, color = Color.White, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold,
-            maxLines = 1, overflow = TextOverflow.Ellipsis)
+            maxLines = 1)
     }
+}
+
+@Composable
+private fun MiniDatoFila(titulo: String, valor: String) = Row(Modifier.fillMaxWidth()) {
+    Text(titulo, Modifier.weight(1f), color = Color.White, style = MaterialTheme.typography.bodyMedium)
+    Text(valor, color = Color.White, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1)
 }
 
 @Composable
@@ -505,14 +555,12 @@ private fun TarjetaConsejo(r: Recomendacion) {
         "media" -> cs.tertiary
         else -> cs.primary
     }
-    val (fuente, rebote) = rememberRebote()
-    Card(onClick = {}, interactionSource = fuente,
-        shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = cs.surface, contentColor = cs.onSurface),
-        modifier = Modifier.fillMaxWidth().then(rebote).animateContentSize()) {
+    // Es solo para leer: antes parecía un botón, pero tocarlo no hacía nada
+    Card(shape = Forma.tarjeta, colors = coloresTarjeta(), modifier = Modifier.fillMaxWidth().profundidad()) {
         Row(Modifier.height(IntrinsicSize.Min)) {
             Box(Modifier.width(5.dp).fillMaxHeight().background(acento))
             Row(Modifier.padding(16.dp)) {
-                Text(emojiRecomendacion(r.tipo), fontSize = 24.sp)
+                Text(emojiRecomendacion(r.tipo), fontSize = 24.sp, modifier = Modifier.clearAndSetSemantics { })
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
                     if (r.tipo == "EDUCACION") {
@@ -520,9 +568,9 @@ private fun TarjetaConsejo(r: Recomendacion) {
                             fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp)
                         Spacer(Modifier.height(2.dp))
                     }
-                    Text(sinCortes(r.titulo), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    Text(sinCortes(ocultarMontos(r.titulo)), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.height(2.dp))
-                    Text(sinCortes(r.mensaje), style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
+                    Text(sinCortes(ocultarMontos(r.mensaje)), style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
                     if (r.ahorroPotencialMensual > 0) {
                         Spacer(Modifier.height(6.dp))
                         Text("Podrías ahorrar ${clp(r.ahorroPotencialMensual)} al mes", style = MaterialTheme.typography.labelLarge,
@@ -534,6 +582,7 @@ private fun TarjetaConsejo(r: Recomendacion) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun FilaCategoria(c: GastoCategoria, indice: Int, onClick: () -> Unit) {
     val excedido = c.presupuesto != null && c.total > c.presupuesto
@@ -541,10 +590,9 @@ private fun FilaCategoria(c: GastoCategoria, indice: Int, onClick: () -> Unit) {
     // excedida se veía verde y casi vacía). Sin presupuesto, sigue siendo su parte del gasto total.
     val usoPresupuesto = c.presupuesto?.takeIf { it > 0 }?.let { c.total / it }
     val color = when {
-        usoPresupuesto == null -> colorCategoria(c.categoria)
-        usoPresupuesto > 1 -> MaterialTheme.colorScheme.error
-        usoPresupuesto >= 0.8 -> colorAviso
-        else -> colorIngreso
+        usoPresupuesto != null && usoPresupuesto > 1 -> MaterialTheme.colorScheme.error
+        usoPresupuesto != null && usoPresupuesto >= 0.8 -> colorAvisoBarra
+        else -> colorCategoria(c.categoria)
     }
     val (fuente, rebote) = rememberRebote()
     Row(Modifier.then(rebote).clip(RoundedCornerShape(12.dp)).clickable(interactionSource = fuente, indication = androidx.compose.foundation.LocalIndication.current, onClick = onClick),
@@ -552,24 +600,20 @@ private fun FilaCategoria(c: GastoCategoria, indice: Int, onClick: () -> Unit) {
         BurbujaEmoji(emojiCategoria(c.categoria), colorCategoria(c.categoria))
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Row {
-                Text(c.categoria, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(clp(c.total), fontWeight = FontWeight.SemiBold,
+            // Nombre a la izquierda y monto a la derecha; si no caben juntos, el monto baja a la línea siguiente
+            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(c.categoria, Modifier.padding(end = Espacio.s), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(clp(c.total), maxLines = 1, fontWeight = FontWeight.SemiBold,
                     color = if (excedido) MaterialTheme.colorScheme.error else Color.Unspecified)
             }
             Spacer(Modifier.height(6.dp))
-            Box(Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp))
-                .background(MaterialTheme.colorScheme.surfaceVariant)) {
-                // Crece desde 0 al aparecer, una fila tras otra; si cambia el monto, se ajusta suave
-                val meta by animateFloatAsState((usoPresupuesto ?: (c.porcentaje / 100)).toFloat().coerceIn(0.02f, 1f),
-                    tween(700, easing = Suave), label = "barra")
-                val entrada = rememberProgresoEscalonado(c.categoria, indice)
-                Box(Modifier.fillMaxWidth((meta * entrada).coerceAtLeast(0.001f)).fillMaxHeight()
-                    .clip(RoundedCornerShape(3.dp)).background(color))
-            }
+            // Crece desde 0 al aparecer, una fila tras otra; si cambia el monto, se ajusta suave
+            val meta by animateFloatAsState((usoPresupuesto ?: (c.porcentaje / 100)).toFloat().coerceIn(0.02f, 1f),
+                tween(700, easing = Suave), label = "barra")
+            BarraAvance(meta * rememberProgresoEscalonado(c.categoria, indice), color, 6.dp)
             Spacer(Modifier.height(4.dp))
             Text(
-                "${Math.round(c.porcentaje)}% · ${c.cantidad} ${unidad(c.categoria, c.cantidad)}" +
+                "${porcentaje(c.porcentaje, 100.0)} · ${c.cantidad} ${unidad(c.categoria, c.cantidad)}" +
                     (c.presupuesto?.let { p ->
                         if (excedido) " · te pasaste ${clp(c.total - p)} de ${clp(p)}"
                         else " · quedan ${clp(p - c.total)} de ${clp(p)}"
@@ -583,10 +627,12 @@ private fun FilaCategoria(c: GastoCategoria, indice: Int, onClick: () -> Unit) {
 
 // ---------------------------------------------------------------- Movimientos
 
-@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
 private fun PantallaMovimientos(estado: EstadoUi, recategorizar: (Long, String) -> Unit, corregirMonto: (Long, Double) -> Unit,
-                                borrar: (Long) -> Unit, avisar: (String) -> Unit) {
+                                borrar: (Long) -> Unit, avisar: (String) -> Unit,
+                                resolverDuplicado: (Long, Boolean) -> Unit, separar: (Long) -> Unit, cambiarTipo: (Long, String) -> Unit,
+                                agregar: () -> Unit) {
     var confirmandoBorrar by remember { mutableStateOf<Transaccion?>(null) }
     var editando by remember { mutableStateOf<Transaccion?>(null) }
     var busqueda by rememberSaveable { mutableStateOf("") }
@@ -597,7 +643,8 @@ private fun PantallaMovimientos(estado: EstadoUi, recategorizar: (Long, String) 
     val diaFmt = DateTimeFormatter.ofPattern("EEEE d 'de' MMMM", esCL)
 
     if (estado.transacciones.isEmpty()) {
-        EstadoVacio("🧾", "Sin movimientos", "Cuando llegue una notificación de compra o transferencia aparecerá aquí.")
+        EstadoVacio("🧾", "Sin movimientos", "Cuando llegue una notificación de compra o transferencia aparecerá aquí.",
+            "Agregar movimiento", agregar)
         return
     }
     val categoriasDelMes = remember(estado.transacciones) {
@@ -623,10 +670,10 @@ private fun PantallaMovimientos(estado: EstadoUi, recategorizar: (Long, String) 
             OutlinedTextField(
                 value = busqueda, onValueChange = { busqueda = it.take(40) },
                 modifier = Modifier.fillMaxWidth(), singleLine = true,
-                placeholder = { Text("Buscar comercio, persona o categoría") },
+                placeholder = { Text("Buscar movimiento") },
                 leadingIcon = { Icon(Icons.Filled.Search, null) },
                 trailingIcon = { if (busqueda.isNotEmpty()) IconButton(onClick = { busqueda = "" }) { Icon(Icons.Filled.Close, "Borrar") } },
-                shape = RoundedCornerShape(24.dp),
+                shape = Forma.campo,
             )
         }
         item(key = "filtros") {
@@ -642,15 +689,27 @@ private fun PantallaMovimientos(estado: EstadoUi, recategorizar: (Long, String) 
                 }
             }
         }
-        item(key = "exportar") { BotonExportarCsv(estado.transacciones, estado.mes, avisar) }
-        item(key = "leyenda") {
-            Text("Cada color es una categoría (los mismos de Gráficos). En verde, la plata que entra.",
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 4.dp))
+        val sinCategoria = estado.transacciones.count { it.esGasto && (it.categoria ?: "Otros") == "Otros" }
+        if (sinCategoria >= 5 && filtro == null) item(key = "otros") {
+            TextButton(onClick = { filtro = "Otros" }) { Text("📦 $sinCategoria gastos en \"Otros\": ponles categoría y Lukas aprende") }
+        }
+        item(key = "exportar") {
+            // Si no caben en una línea (letra grande, pantalla chica), los botones bajan
+            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("${visibles.size} ${if (visibles.size == 1) "movimiento" else "movimientos"}",
+                    Modifier.align(Alignment.CenterVertically).padding(start = Espacio.xs),
+                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    BotonExportarCsv(estado.transacciones, estado.mes, avisar)
+                    BotonAgregar(agregar)
+                }
+            }
         }
         if (porDia.isEmpty()) item(key = "nada") {
-            Text("No hay movimientos con ese filtro.", color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(16.dp))
+            Tarjeta {
+                Text("No hay movimientos con esa búsqueda", style = MaterialTheme.typography.titleSmall)
+                TextButton(onClick = { busqueda = ""; filtro = null }) { Text("Ver todos") }
+            }
         }
         porDia.entries.forEachIndexed { orden, (dia, lista) ->
             // El día queda pegado arriba mientras recorres sus movimientos
@@ -661,7 +720,7 @@ private fun PantallaMovimientos(estado: EstadoUi, recategorizar: (Long, String) 
                     hoy.minusDays(1) -> "Ayer"
                     else -> dia.format(diaFmt).replaceFirstChar { it.uppercase() }
                 }
-                val totalDia = lista.filter { it.esGasto && it.moneda == "CLP" }.sumOf { it.monto }
+                val totalDia = lista.filter { it.moneda == "CLP" }.sumOf { it.gastoNeto }
                 Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background)
                     .padding(top = 10.dp, bottom = 4.dp, start = 4.dp, end = 4.dp),
                     verticalAlignment = Alignment.CenterVertically) {
@@ -674,22 +733,21 @@ private fun PantallaMovimientos(estado: EstadoUi, recategorizar: (Long, String) 
                 }
             }
             item(key = "l$dia") {
-                Card(Modifier.fillMaxWidth().entradaEscalonada(orden), shape = RoundedCornerShape(20.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                Card(Modifier.fillMaxWidth().entradaEscalonada(orden).profundidad(), shape = Forma.tarjeta,
+                    colors = coloresTarjeta()) {
                   Column(Modifier.padding(6.dp)) {
                     lista.forEachIndexed { i, t ->
                         // El color dice la categoría (igual que en Gráficos e Inicio); verde = plata que entra
-                        val cc = if (t.esIngreso) colorIngreso else colorCategoria(t.categoria)
-                        val tocable = !((t.esIngreso || t.esPagoTarjeta) && !t.esManual)
+                        val cc = if (t.esIngreso || t.esReembolso) colorIngreso else colorCategoria(t.categoria)
                         val (fuente, rebote) = rememberRebote()
                         Row(
                             Modifier.fillMaxWidth().then(rebote).clip(RoundedCornerShape(14.dp))
-                                .then(if (!tocable) Modifier else Modifier.clickable(interactionSource = fuente,
-                                    indication = androidx.compose.foundation.LocalIndication.current) { editando = t })
+                                .clickable(interactionSource = fuente,
+                                    indication = androidx.compose.foundation.LocalIndication.current) { editando = t }
                                 .padding(horizontal = 10.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            BurbujaEmoji(emojiCategoria(t.categoria), cc, 42, intensidad = 0.24f)
+                            BurbujaEmoji(emojiCategoria(t.categoria), cc, 42)
                             Spacer(Modifier.width(12.dp))
                             Column(Modifier.weight(1f)) {
                                 Text(t.nombreVisible, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -697,15 +755,25 @@ private fun PantallaMovimientos(estado: EstadoUi, recategorizar: (Long, String) 
                                 Text(buildAnnotatedString {
                                     append(if (t.esManual) "✍️ $h · " else "$h · ")
                                     withStyle(SpanStyle(color = cc)) { append("● ") }
-                                    append(if (t.esPagoTarjeta) "Pago de tarjeta · no cuenta como gasto" else t.categoria ?: "Otros")
+                                    append(when {
+                                        t.esPagoTarjeta -> "Pago de tarjeta · no cuenta como gasto"
+                                        t.esTraspaso -> "Traspaso · no es gasto"
+                                        t.esReembolso -> "Devolución de una compra"
+                                        else -> t.categoria ?: "Otros"
+                                    })
+                                    if (t.moneda != "CLP") append(" · no suma al total en pesos")
                                 }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                if (t.esGasto && (t.reembolsado ?: 0.0) > 0) Text("Te devolvieron ${clp(t.reembolsado!!)}",
+                                    style = MaterialTheme.typography.bodySmall, color = colorIngreso)
+                                if (t.posibleDuplicadoDe != null) Text("¿Está repetida? Toca aquí",
+                                    style = MaterialTheme.typography.bodySmall, color = colorAviso)
                             }
-                            val monto = if (t.moneda == "CLP") clp(t.monto) else "${t.moneda} ${"%.2f".format(esCL, t.monto)}"
-                            Text(if (t.esIngreso) "+$monto" else monto, fontWeight = FontWeight.SemiBold,
+                            val monto = if (t.moneda == "CLP") clp(t.monto) else if (montosOcultos) "${t.moneda} ••••" else "${t.moneda} ${"%.2f".format(esCL, t.monto)}"
+                            Text(if (t.esIngreso || t.esReembolso) "+$monto" else monto, fontWeight = FontWeight.SemiBold,
                                 color = when {
-                                    t.esIngreso -> colorIngreso
-                                    t.esPagoTarjeta -> MaterialTheme.colorScheme.onSurfaceVariant
+                                    t.esIngreso || t.esReembolso -> colorIngreso
+                                    t.esPagoTarjeta || t.esTraspaso -> MaterialTheme.colorScheme.onSurfaceVariant
                                     else -> Color.Unspecified
                                 })
                         }
@@ -714,18 +782,19 @@ private fun PantallaMovimientos(estado: EstadoUi, recategorizar: (Long, String) 
                 }
             }
         }
-        item { Text((if (puedeCorregir) "Toca un movimiento para cambiar su categoría o corregir su monto."
-            else "Toca una compra para cambiar su categoría.") + " Los marcados con ✍️ los agregaste a mano y se pueden borrar.",
+        item { Text((if (puedeCorregir) "Toca un movimiento para cambiar su categoría, corregir su monto o borrarlo."
+            else "Toca un movimiento para cambiar su categoría o borrarlo.") + " Los marcados con ✍️ los agregaste a mano.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(8.dp)) }
-        item { Spacer(Modifier.height(80.dp)) }   // espacio para el botón "Agregar"
     }
 
     confirmandoBorrar?.let { t ->
         AlertDialog(
             onDismissRequest = { confirmandoBorrar = null },
             title = { Text("¿Borrar \"${t.nombreVisible}\"?") },
-            text = { Text("Lo agregaste a mano. Se borra de Lukas y tu saldo se ajusta.") },
+            text = { Text(if (t.esManual) "Lo agregaste a mano. Se borra de Lukas y tu saldo se ajusta. No se puede deshacer."
+                else "Úsalo si la compra se anuló, está repetida o se leyó mal. Se borra de Lukas (no de tu banco), tu saldo se ajusta y " +
+                    "no volverá a aparecer. No se puede deshacer.") },
             confirmButton = { TextButton(onClick = { borrar(t.id); confirmandoBorrar = null }) {
                 Text("Borrar", color = MaterialTheme.colorScheme.error) } },
             dismissButton = { TextButton(onClick = { confirmandoBorrar = null }) { Text("Cancelar") } },
@@ -738,7 +807,27 @@ private fun PantallaMovimientos(estado: EstadoUi, recategorizar: (Long, String) 
             title = { Text(t.nombreVisible, maxLines = 2, overflow = TextOverflow.Ellipsis) },
             text = {
                 LazyColumn {
-                    if (t.esManual) item {
+                    if (t.posibleDuplicadoDe != null) item {
+                        val otra = estado.transacciones.firstOrNull { it.id == t.posibleDuplicadoDe }
+                        fun cuando(m: Transaccion) = runCatching { OffsetDateTime.parse(m.fecha).atZoneSameInstant(zona).format(hora) }.getOrDefault("")
+                        Text("¿Es la misma compra?", fontWeight = FontWeight.Bold)
+                        Text("Se parece a ${otra?.let { "\"${it.nombreVisible}\" de las ${cuando(it)}" } ?: "otro movimiento"}, por el mismo monto " +
+                            "(${clp(t.monto)}). Esta es de las ${cuando(t)}.", style = MaterialTheme.typography.bodyMedium)
+                        Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(onClick = { resolverDuplicado(t.id, true); editando = null }) { Text("Sí, unir") }
+                            OutlinedButton(onClick = { resolverDuplicado(t.id, false); editando = null }) { Text("No, son dos") }
+                        }
+                        HorizontalDivider(Modifier.padding(vertical = 8.dp))
+                    }
+                    if (t.avisosUnidos > 0) item {
+                        Text("Llegó por más de una vía y cuenta una sola vez.", style = MaterialTheme.typography.bodyMedium)
+                        TextButton(onClick = { separar(t.id); editando = null }) { Text("Eran dos compras: separar") }
+                        HorizontalDivider(Modifier.padding(vertical = 8.dp))
+                    }
+                    items(cl.gastos.app.data.opcionesDeTipo(t)) { (tipo, texto) ->
+                        TextButton(onClick = { cambiarTipo(t.id, tipo); editando = null }) { Text(texto) }
+                    }
+                    item {
                         TextButton(onClick = { confirmandoBorrar = t; editando = null }) {
                             Text("🗑 Borrar este movimiento", color = MaterialTheme.colorScheme.error)
                         }
@@ -788,7 +877,7 @@ private fun DialogoPresupuesto(categoria: String, actual: Double?, sugerido: Dou
                     singleLine = true,
                     keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
                         keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
-                    supportingText = { if (monto != null) Text(clp(monto.toDouble()) + " al mes") },
+                    supportingText = { if (monto != null) Text(clpReal(monto.toDouble()) + " al mes") },
                 )
                 if (sugerido != null && sugerido > 0) {
                     Spacer(Modifier.height(4.dp))
@@ -819,16 +908,17 @@ private fun unidad(categoria: String?, n: Int) = if (categoria == "Transferencia
 
 // ---------------------------------------------------------------- Saldo real
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TarjetaSaldo(saldo: Saldo?, oculto: Boolean, ajustar: () -> Unit) {
     Tarjeta {
         if (saldo == null || !saldo.configurado || saldo.saldo == null) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("🏦", fontSize = 26.sp)
+                BurbujaEmoji("🏦", MaterialTheme.colorScheme.primary, 44)
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
                     Text("¿Cuánto tienes en tu cuenta?", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                    Text("Ingresa tu saldo real una vez y Lukas lo mantendrá al día con cada compra y transferencia.",
+                    Text("Ingresa tu saldo real una vez y Lukas lo irá estimando con cada compra y transferencia que detecte.",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
@@ -840,41 +930,44 @@ private fun TarjetaSaldo(saldo: Saldo?, oculto: Boolean, ajustar: () -> Unit) {
                 OffsetDateTime.parse(saldo.desde).atZoneSameInstant(ZoneId.systemDefault())
                     .format(DateTimeFormatter.ofPattern("d MMM", esCL))
             }.getOrDefault("")
+            var explicando by rememberSaveable { mutableStateOf(false) }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 BurbujaEmoji("🏦", cs.primary, 44)
-                Spacer(Modifier.width(12.dp))
+                Spacer(Modifier.width(Espacio.m))
                 Column(Modifier.weight(1f)) {
-                    Text("Saldo disponible · desde el $desde", style = MaterialTheme.typography.labelLarge, color = cs.onSurfaceVariant,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    MontoOcultable(clp(montoAnimado(saldo.saldo, 1000, retrasoMs = 250)), oculto,
-                        color = if (saldo.saldo < 0) cs.error else cs.onSurface,
+                    Text("Saldo estimado", style = MaterialTheme.typography.labelLarge, color = cs.onSurfaceVariant)
+                    MontoOcultable(clpReal(montoAnimado(saldo.saldo, 1000, retrasoMs = 250)), oculto,
+                        color = if (saldo.saldo < 0) cs.error else Marca.tintaSaldo(isSystemInDarkTheme()),
                         estilo = MaterialTheme.typography.headlineSmall, peso = FontWeight.Bold)
                 }
-                FilledTonalButton(onClick = ajustar, contentPadding = PaddingValues(horizontal = 14.dp)) { Text("Ajustar") }
             }
-            // Barra: cuánto de lo que entró ya salió (verde si queda bastante, naranja/rojo si se acaba)
+            Spacer(Modifier.height(Espacio.m))
+            // Barra: cuánto de lo que entró ya salió (verde si queda bastante, ámbar o rojo si se acaba)
             if (saldo.ingresos > 0) {
                 val uso = (saldo.gastos / saldo.ingresos).toFloat().coerceIn(0f, 1f)
-                val entrada = rememberProgresoEntrada("saldo")
-                val color = when {
+                BarraAvance(uso * rememberProgresoEntrada("saldo"), when {
                     uso >= 0.9f -> cs.error
                     uso >= 0.7f -> colorAviso
                     else -> colorIngreso
-                }
-                Spacer(Modifier.height(14.dp))
-                Box(Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)).background(cs.surfaceVariant)) {
-                    Box(Modifier.fillMaxWidth((uso * entrada).coerceAtLeast(0.001f)).fillMaxHeight()
-                        .clip(RoundedCornerShape(4.dp)).background(color))
-                }
+                })
                 Spacer(Modifier.height(6.dp))
-                Row {
-                    Text(if (oculto) "Recibido ••••" else "+${clp(saldo.ingresos)} recibido", Modifier.weight(1f),
-                        style = MaterialTheme.typography.bodySmall, color = colorIngreso)
-                    Text(if (oculto) "Gastado ••••" else "−${clp(saldo.gastos)} gastado",
-                        style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+            }
+            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(if (oculto) "Recibido ••••" else sinCortes("+${clp(saldo.ingresos)} recibido"),
+                    style = MaterialTheme.typography.bodySmall, color = colorIngreso)
+                Text(if (oculto) "Gastado ••••" else sinCortes("−${clp(saldo.gastos)} gastado"),
+                    style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+            }
+            androidx.compose.animation.AnimatedVisibility(explicando) {
+                Text("Parte del saldo que ingresaste el $desde, suma lo recibido y resta lo gastado que Lukas registró desde ese día. " +
+                    "No es el saldo oficial de tu banco: si falta un movimiento, será distinto. Cuando no coincida, toca Ajustar.",
+                    style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant, modifier = Modifier.padding(top = Espacio.s))
+            }
+            FlowRow(Modifier.fillMaxWidth().padding(top = Espacio.xs), horizontalArrangement = Arrangement.SpaceBetween) {
+                TextButton(onClick = { explicando = !explicando }, contentPadding = PaddingValues(0.dp)) {
+                    Text(if (explicando) "Ocultar explicación" else "¿Cómo se calcula?")
                 }
-            } else {
-                Text(sinCortes("−${clp(saldo.gastos)} gastado"), style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                Button(onClick = ajustar) { Text("Ajustar") }
             }
         }
     }
@@ -887,7 +980,7 @@ private fun DialogoSaldo(actual: Double?, onCerrar: () -> Unit, onGuardar: (Doub
     AlertDialog(
         onDismissRequest = onCerrar,
         icon = { Text("🏦", fontSize = 28.sp) },
-        title = { Text("Tu saldo real") },
+        title = { Text("Ajustar saldo") },
         text = {
             Column {
                 Text("¿Cuánto dinero tienes hoy en tu cuenta? Revísalo en la app del banco. Desde ahora Lukas sumará lo que " +
@@ -903,7 +996,7 @@ private fun DialogoSaldo(actual: Double?, onCerrar: () -> Unit, onGuardar: (Doub
                     prefix = { Text("$") }, singleLine = true, placeholder = { Text("Ej: 250000") },
                     keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
                         keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
-                    supportingText = { if (monto != null) Text(clp(monto.toDouble())) },
+                    supportingText = { if (monto != null) Text(clpReal(monto.toDouble())) },
                 )
             }
         },

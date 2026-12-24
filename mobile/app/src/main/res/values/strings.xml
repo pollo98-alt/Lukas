@@ -1,5 +1,5 @@
 <resources>
     <string name="app_name">Lukas</string>
-    <string name="widget_descripcion">Tu saldo disponible y lo gastado en el mes</string>
+    <string name="widget_descripcion">Tu saldo estimado y lo gastado en el mes</string>
     <string name="widget_nombre">Lukas: saldo</string>
 </resources>

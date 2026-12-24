@@ -322,4 +322,40 @@ class AnalisisServiceTest {
         assertTrue(r.porCategoria().stream().noneMatch(c -> c.categoria().equals("Pago de tarjeta")));
         assertTrue(r.topComercios().stream().noneMatch(c -> c.comercio().contains("Pago tarjeta")));
     }
+
+    private static Transaccion mov(long id, long monto, String tipo, String cat, Long reembolsoDe) {
+        return new Transaccion(id, LocalDateTime.of(2026, 11, 10, 12, 0).atZone(ZONA).toOffsetDateTime(), BigDecimal.valueOf(monto),
+                "CLP", "TIENDA PRUEBA", cat, null, tipo, "notificacion", null, reembolsoDe, null, 0, null);
+    }
+
+    @Test
+    void laDevolucionSeDescuentaDeSuCompraYNoEsIngreso() {
+        var h = AnalisisService.netear(List.of(mov(1, 20_000, "gasto", "Otros", null), mov(2, 5_000, "reembolso", "Devoluciones", 1L),
+                mov(3, 8_000, "gasto", "Otros", null), mov(4, 8_000, "reembolso", "Devoluciones", 3L)));
+        var r = svc.calcularResumen(YearMonth.of(2026, 11), h, cats, DESPUES);
+        assertEquals(0, BigDecimal.valueOf(15_000).compareTo(r.total()));
+        assertEquals(1, r.cantidadTransacciones());   // la compra devuelta completa ya no cuenta
+        assertEquals(0, r.totalIngresos().signum());
+    }
+
+    @Test
+    void unTraspasoPropioNoEsIngresoNiGasto() {
+        var r = svc.calcularResumen(YearMonth.of(2026, 11), AnalisisService.netear(List.of(mov(1, 90_000, "traspaso", "Traspaso propio", null),
+                mov(2, 1_000, "gasto", "Otros", null))), cats, DESPUES);
+        assertEquals(0, BigDecimal.valueOf(1_000).compareTo(r.total()));
+        assertEquals(0, r.totalIngresos().signum());
+    }
+
+    @Test
+    void lasVersionesAnterioresDeLaAppNoRecibenTiposQueSumarianComoGasto() {
+        var repo = org.mockito.Mockito.mock(cl.gastos.repo.GastosRepository.class);
+        org.mockito.Mockito.when(repo.listar(org.mockito.ArgumentMatchers.anyInt(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
+                .thenReturn(List.of(mov(1, 1_000, "gasto", "Otros", null), mov(2, 1_000, "reembolso", "Devoluciones", 1L),
+                        mov(3, 1_000, "traspaso", "Traspaso propio", null), mov(4, 1_000, "pago_tarjeta", "Pago de tarjeta", null)));
+        var s = new AnalisisService(repo, "America/Santiago");
+        var mes = YearMonth.of(2026, 11);
+        assertEquals(List.of(1L), s.transacciones(1, mes, false, false).stream().map(Transaccion::id).toList());
+        assertEquals(List.of(1L, 4L), s.transacciones(1, mes, true, false).stream().map(Transaccion::id).toList());
+        assertEquals(4, s.transacciones(1, mes, true, true).size());
+    }
 }

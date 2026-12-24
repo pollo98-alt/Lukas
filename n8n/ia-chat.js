@@ -2,7 +2,7 @@
 // Se incrusta en el workflow con generar-workflow.js; se prueba con: node --test n8n/*.test.js
 
 // IMPORT-START (generar-workflow.js incrusta aquí comun.js)
-const { revisarLimite, limitesDe, fechaChile } = require('./comun.js');
+const { revisarLimite, limitesDe, fechaChile, netearDevoluciones } = require('./comun.js');
 // IMPORT-END
 
 // Cadena de modelos: cada uno tiene su propio cupo diario gratuito; si uno falla o llega al límite se pasa al siguiente.
@@ -31,9 +31,11 @@ Reglas:
 - Los "ingreso" son transferencias o abonos recibidos; los "gasto" son compras. Nunca sumes ingresos como gasto.
 - Los "pago_tarjeta" son pagos de la tarjeta de crédito: NO son gasto (las compras con esa tarjeta ya están en los
   gastos). Nunca los sumes a los gastos; menciónalos solo si preguntan por pagos de la tarjeta.
+- Los "traspaso" son entre cuentas del propio usuario: no son gasto ni ingreso. Los "reembolso" son devoluciones de compras:
+  no son ingreso y ya están descontados de la compra que se devolvió; no los restes otra vez.
 - Si preguntan cuánta plata tienen, su saldo o cuánto les queda disponible, responde con SALDO DISPONIBLE (es el mismo
-  que muestra la app en Inicio). El "neto del mes" (ingresos menos gastos del mes) NO es el saldo: no lo presentes como tal.
-  Si el saldo dice "no configurado", explica que no lo sabes y que puede ingresarlo tocando "Saldo disponible" en Inicio.
+  que muestra la app en Inicio); aclara que es un cálculo según lo registrado, no el saldo oficial del banco. El "neto del mes" (ingresos menos gastos del mes) NO es el saldo: no lo presentes como tal.
+  Si el saldo dice "no configurado", explica que no lo sabes y que puede ingresarlo en la tarjeta de saldo de Inicio.
 - Cuando el usuario pida consejos, da 2 o 3 acciones concretas basadas en sus gastos reales (comercios, categorías, frecuencia).
 - No des asesoría de inversiones ni recomiendes productos financieros específicos.
 - Si la pregunta no tiene que ver con sus finanzas, redirígelo amablemente a temas de sus gastos.
@@ -69,7 +71,7 @@ const datoSeguro = (s) => String(s == null ? '' : s).replace(/[<>|\s]+/g, ' ').t
 
 /** Resume los movimientos para que la IA tenga totales exactos (no tiene que sumar ella). */
 function resumirMovimientos(filas) {
-  const movs = filas.filter((f) => f && typeof f.monto !== 'undefined' && f.fecha)
+  const movs = netearDevoluciones(filas).filter((f) => f && typeof f.monto !== 'undefined' && f.fecha)
     .map((f) => ({ ...f, monto: Number(f.monto), comercio: datoSeguro(f.comercio),
       categoria: f.categoria ? datoSeguro(f.categoria) : f.categoria, tipo: datoSeguro(f.tipo) }))
     .filter((f) => Number.isFinite(f.monto));
@@ -80,13 +82,16 @@ function resumirMovimientos(filas) {
   const porRemitente = {};
   for (const f of clp) {
     const mes = fechaChile(f.fecha, true).slice(0, 7);   // mes de Chile, igual que la app
-    porMes[mes] = porMes[mes] || { gastos: 0, ingresos: 0, compras: 0, pagosTarjeta: 0 };
+    porMes[mes] = porMes[mes] || { gastos: 0, ingresos: 0, compras: 0, pagosTarjeta: 0, devoluciones: 0 };
     if (f.tipo === 'pago_tarjeta') {
       porMes[mes].pagosTarjeta += f.monto;   // sus compras ya están en "gastos": no se suma de nuevo
     } else if (f.tipo === 'ingreso') {
       porMes[mes].ingresos += f.monto;
       porRemitente[f.comercio] = (porRemitente[f.comercio] || 0) + f.monto;
-    } else {
+    } else if (f.tipo === 'reembolso') {
+      porMes[mes].devoluciones += f.monto;
+    } else if (f.tipo === 'gasto') {
+      if (f.monto === 0) continue;   // compra devuelta completa
       porMes[mes].gastos += f.monto;
       porMes[mes].compras += 1;
       const k = `${mes} ${f.categoria || 'Otros'}`;
@@ -99,7 +104,8 @@ function resumirMovimientos(filas) {
   lineas.push('TOTALES POR MES (CLP):');
   for (const [mes, t] of Object.entries(porMes).sort()) {
     lineas.push(`${mes}: gastos ${fmt(t.gastos)} en ${t.compras} compras · ingresos ${fmt(t.ingresos)} · neto del mes ${fmt(t.ingresos - t.gastos)}`
-      + (t.pagosTarjeta ? ` · pagos de tarjeta de crédito ${fmt(t.pagosTarjeta)} (no son gasto)` : ''));
+      + (t.pagosTarjeta ? ` · pagos de tarjeta de crédito ${fmt(t.pagosTarjeta)} (no son gasto)` : '')
+      + (t.devoluciones ? ` · devoluciones ${fmt(t.devoluciones)} (ya descontadas de su compra)` : ''));
   }
   lineas.push('', 'GASTO POR MES Y CATEGORÍA:');
   for (const [k, v] of Object.entries(porCat).sort()) lineas.push(`${k}: ${fmt(v)}`);
@@ -133,7 +139,7 @@ function calcularSaldo(base, filas, completo = true) {
     if (!f || !f.fecha || (f.moneda || 'CLP') !== 'CLP' || Date.parse(f.fecha) < desde) continue;
     const m = Number(f.monto);
     if (!Number.isFinite(m)) continue;
-    if (f.tipo === 'ingreso') ingresos += m;
+    if (f.tipo === 'ingreso' || f.tipo === 'reembolso') ingresos += m;   // la devolución vuelve a la cuenta
     else if (f.tipo === 'gasto') gastos += m;
   }
   return { saldo: monto + ingresos - gastos, base: monto, desde: fechaChile(base.desde, true), ingresos, gastos };

@@ -61,8 +61,9 @@ public class ApiController {
 
     @GetMapping("/api/transacciones")
     public List<Transaccion> transacciones(@RequestAttribute(ApiKeyFilter.USUARIO) int u, @RequestParam(required = false) String mes,
-                                           @RequestParam(defaultValue = "false") boolean pagosTarjeta) {
-        return analisis.transacciones(u, mes(mes), pagosTarjeta);
+                                           @RequestParam(defaultValue = "false") boolean pagosTarjeta,
+                                           @RequestParam(defaultValue = "false") boolean traspasos) {
+        return analisis.transacciones(u, mes(mes), pagosTarjeta, traspasos);
     }
 
     @GetMapping("/api/historial")
@@ -105,6 +106,33 @@ public class ApiController {
         return Map.of("id", id, "monto", monto);
     }
 
+    /** "¿Es la misma compra?" (posible duplicado): sí = queda una; no = quedan las dos y no se vuelve a preguntar. */
+    @PostMapping("/api/transacciones/{id}/duplicado")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void resolverDuplicado(@RequestAttribute(ApiKeyFilter.USUARIO) int u, @PathVariable long id, @RequestBody RespuestaDuplicado body) {
+        if (body == null || body.misma() == null) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Falta la respuesta");
+        if (!repo.resolverDuplicado(u, id, body.misma()))
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "No hay una duda pendiente");
+    }
+
+    /** Deshace una unión: vuelve a crear el movimiento del último aviso que se unió a este. */
+    @PostMapping("/api/transacciones/{id}/separar")
+    public Map<String, Object> separar(@RequestAttribute(ApiKeyFilter.USUARIO) int u, @PathVariable long id) {
+        return Map.of("id", repo.separarAviso(u, id)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Ese movimiento no tiene avisos unidos")));
+    }
+
+    /** Marca un traspaso entre cuentas propias o una devolución (o lo devuelve a como estaba). */
+    @PatchMapping("/api/transacciones/{id}/tipo")
+    public Map<String, Object> cambiarTipo(@RequestAttribute(ApiKeyFilter.USUARIO) int u, @PathVariable long id, @RequestBody CambioTipo body) {
+        String tipo = body == null ? null : body.tipo();
+        if (tipo == null || !List.of("gasto", "ingreso", "traspaso", "reembolso").contains(tipo))
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Tipo inválido");
+        if (!repo.cambiarTipo(u, id, tipo))
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Ese movimiento no se puede cambiar así");
+        return Map.of("id", id, "tipo", tipo);
+    }
+
     /** Agrega un movimiento a mano (efectivo, transferencias que no llegan por notificación). Solo pesos. */
     @PostMapping("/api/transacciones")
     @ResponseStatus(HttpStatus.CREATED)
@@ -137,11 +165,11 @@ public class ApiController {
         return Map.of("id", id);
     }
 
-    /** Borra un movimiento agregado a mano (los que llegaron del banco no se borran). */
+    /** Borra un movimiento del usuario (agregado a mano o llegado del banco: compra anulada, mal leída, repetida...). */
     @DeleteMapping("/api/transacciones/{id}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void borrarMovimiento(@RequestAttribute(ApiKeyFilter.USUARIO) int u, @PathVariable long id) {
-        if (!repo.borrarManual(u, id)) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Movimiento manual no encontrado");
+        if (!repo.borrar(u, id)) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Movimiento no encontrado");
     }
 
     /** Tu dinero real: el monto que indicaste + ingresos − gastos registrados desde entonces. */
@@ -172,7 +200,7 @@ public class ApiController {
         var monto = body.presupuestoMensual();
         if (monto != null && (monto.signum() < 0 || monto.compareTo(PRESUPUESTO_MAXIMO) > 0))
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Presupuesto fuera de rango");
-        if ("Ingresos".equals(nombre) || "Pago de tarjeta".equals(nombre))
+        if (List.of("Ingresos", "Pago de tarjeta", "Traspaso propio", "Devoluciones").contains(nombre))
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Esta categoría no lleva presupuesto");
         if (!repo.actualizarPresupuesto(u, nombre, monto))
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Categoría no encontrada");

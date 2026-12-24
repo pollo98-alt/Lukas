@@ -8,6 +8,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -33,21 +34,14 @@ fun AvisoErrorAnterior() {
     var verDetalle by remember { mutableStateOf(false) }
     val portapapeles = androidx.compose.ui.platform.LocalClipboardManager.current
     val t = texto ?: return
-    Card(
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
-        modifier = Modifier.fillMaxWidth().padding(12.dp),
-    ) {
-        Column(Modifier.padding(16.dp)) {
-            Text("La app se cerró la última vez", fontWeight = FontWeight.Bold)
-            Text("Copia el error y envíaselo a Claude para corregirlo.", style = MaterialTheme.typography.bodyMedium)
-            if (verDetalle) {
-                Text(t.take(1500), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
-            }
-            Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = { portapapeles.setText(androidx.compose.ui.text.AnnotatedString(t)) }) { Text("Copiar error") }
-                TextButton(onClick = { verDetalle = !verDetalle }) { Text(if (verDetalle) "Ocultar" else "Ver") }
-                TextButton(onClick = { archivo.delete(); texto = null }) { Text("Descartar") }
-            }
+    val cs = MaterialTheme.colorScheme
+    TarjetaAviso("La app se cerró la última vez", "Copia el error y envíaselo a quien te instaló Lukas para corregirlo.",
+        cs.errorContainer, cs.onErrorContainer) {
+        if (verDetalle) Text(t.take(1500), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
+        Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = { portapapeles.setText(androidx.compose.ui.text.AnnotatedString(t)) }) { Text("Copiar error") }
+            TextButton(onClick = { verDetalle = !verDetalle }) { Text(if (verDetalle) "Ocultar" else "Ver") }
+            TextButton(onClick = { archivo.delete(); texto = null }) { Text("Descartar") }
         }
     }
 }
@@ -62,21 +56,26 @@ fun AvisoPermisoNotificaciones() {
         onPauseOrDispose { }
     }
     if (concedido || cl.gastos.app.BuildConfig.DEMO) return   // la demo no captura avisos: sin banner
-    Card(
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
-        modifier = Modifier.fillMaxWidth().padding(12.dp),
-    ) {
-        Column(Modifier.padding(16.dp)) {
-            Text("Activa el acceso a notificaciones", fontWeight = FontWeight.Bold)
-            Text("Así la app puede leer los avisos de compra de Banco Falabella y Google Wallet y registrarlos automáticamente.",
-                style = MaterialTheme.typography.bodyMedium)
-            Spacer(Modifier.height(8.dp))
-            Button(onClick = {
-                ctx.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            }) { Text("Abrir ajustes") }
-        }
+    val cs = MaterialTheme.colorScheme
+    TarjetaAviso("Activa el acceso a notificaciones", "Así Lukas puede leer los avisos de compra de tu banco y registrarlos. " +
+        "Los avisos cambian según el banco: si uno no se registra, puedes agregarlo a mano.", cs.errorContainer, cs.onErrorContainer) {
+        Spacer(Modifier.height(8.dp))
+        Button(onClick = {
+            ctx.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }) { Text("Abrir ajustes") }
     }
+}
+
+/** Aviso si hay capturas que llevan más de un día sin registrarse (antes solo se reintentaba sin decir nada). */
+@Composable
+fun AvisoPorRevisar(verCapturas: () -> Unit) {
+    val ctx = LocalContext.current
+    LaunchedEffect(Unit) { AlmacenCapturas.iniciar(ctx) }
+    val capturas by AlmacenCapturas.capturas.collectAsStateWithLifecycle()
+    val n = remember(capturas) { AlmacenCapturas.porRevisar(capturas).size }
+    if (n == 0) return
+    TarjetaAviso(if (n == 1) "1 aviso por revisar" else "$n avisos por revisar", "Más de un día sin poder registrarse. Toca para revisar.",
+        MaterialTheme.colorScheme.tertiaryContainer, MaterialTheme.colorScheme.onTertiaryContainer, onClick = verCapturas)
 }
 
 /** Historial de notificaciones capturadas y su estado de envío a n8n. */
@@ -86,11 +85,16 @@ fun PantallaCapturas() {
     LaunchedEffect(Unit) { AlmacenCapturas.iniciar(ctx) }
     val capturas by AlmacenCapturas.capturas.collectAsStateWithLifecycle()
 
+    val atrasadas = remember(capturas) { AlmacenCapturas.porRevisar(capturas).map { it.id }.toSet() }
+    if (capturas.isEmpty()) {
+        EstadoVacio("🔔", "Todavía no llegan avisos", "Aquí verás cada aviso de tu banco y cada comprobante que compartas con Lukas, y si quedó registrado.")
+        return
+    }
     LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item {
             val pend = capturas.count { it.estado == "pendiente" }
             Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                Text(if (pend > 0) "$pend pendientes de envío" else "Todo enviado",
+                Text(textoPendientes(pend),
                     Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
                 if (pend > 0) TextButton(onClick = { EnvioWorker.programar(ctx) }) { Text("Reintentar") }
             }
@@ -99,25 +103,22 @@ fun PantallaCapturas() {
             Text("Aquí ves cada aviso del banco y comprobante que llegó a Lukas, y si quedó registrado.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        if (capturas.isEmpty()) {
-            item { Text("Todavía no llega ningún aviso de compra.") }
-        }
         itemsIndexed(capturas, key = { _, it -> it.id }) { i, c ->
             val cs = MaterialTheme.colorScheme
-            val (emoji, etiqueta, fondoEtiqueta) = when (c.estado) {
+            val (emoji, etiqueta, fondoEtiqueta) = when (if (c.id in atrasadas) "revisar" else c.estado) {
+                "revisar" -> Triple("⚠️", "Por revisar", cs.errorContainer)
                 "guardada" -> Triple("✅", "Guardada", cs.secondaryContainer)
+                "unida" -> Triple("🔗", "Ya estaba", cs.secondaryContainer)
                 "descartada" -> Triple("🚫", "No se registró", cs.surfaceVariant)
                 else -> Triple("⏳", "Pendiente", cs.tertiaryContainer)
             }
             val app = when (c.paquete) {
-                NotificacionListener.BANCO_FALABELLA -> "Banco Falabella"
-                NotificacionListener.GOOGLE_WALLET -> "Google Wallet"
                 cl.gastos.app.comprobantes.CompartirActivity.PAQUETE -> "Comprobante compartido"
-                else -> c.paquete
+                else -> NotificacionListener.nombreApp(c.paquete)
             }
             Tarjeta(Modifier.animateItem().entradaEscalonada(i)) {
                 Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                    Text(emoji, fontSize = 22.sp)
+                    Text(emoji, fontSize = 22.sp, modifier = Modifier.clearAndSetSemantics { })
                     Spacer(Modifier.width(10.dp))
                     Column(Modifier.weight(1f)) {
                         Text(c.titulo.ifBlank { app }, fontWeight = FontWeight.SemiBold, maxLines = 1,

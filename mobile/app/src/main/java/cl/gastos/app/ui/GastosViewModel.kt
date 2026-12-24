@@ -30,8 +30,16 @@ data class EstadoUi(
     val titulosChats: List<String?> = List(Chats.MAXIMO) { null },   // primera pregunta de cada chat (null = vacío)
     val ultimaRespuestaNueva: Int = -1,              // índice de la respuesta recién llegada (se "escribe" animada)
     val mensaje: String? = null,                     // aviso corto en pantalla (movimiento agregado, errores de acciones)
+    val actualizado: java.time.LocalTime? = null,    // última vez que se trajeron los datos del servidor
     val cobros: List<CobroFijo> = emptyList(),       // cobros que se repiten cada mes (próximos primero)
 )
+
+/** Si el chat termina en una pregunta y su error: el chat sin ese intento y la pregunta. Si no, null. */
+fun sinIntentoFallido(chat: List<Mensaje>): Pair<List<Mensaje>, String>? {
+    val error = chat.lastOrNull()?.takeIf { it.error } ?: return null
+    val pregunta = chat.getOrNull(chat.lastIndex - 1)?.takeIf { it.rol == "usuario" } ?: return null
+    return chat.filterNot { it === error || it === pregunta } to pregunta.texto
+}
 
 class GastosViewModel : ViewModel() {
 
@@ -91,7 +99,7 @@ class GastosViewModel : ViewModel() {
                     // Solo se tocan los datos: el chat (y en qué conversación estás) se mantiene tal cual
                     _estado.update {
                         it.copy(cargando = false, resumen = resumen, recomendaciones = recs, transacciones = txs,
-                            historial = historial, categorias = categorias, saldo = s)
+                            historial = historial, categorias = categorias, saldo = s, actualizado = java.time.LocalTime.now())
                     }
                     actualizarWidget()
                     cargarCobros()
@@ -172,7 +180,7 @@ class GastosViewModel : ViewModel() {
         }
     }
 
-    /** Borra un movimiento agregado a mano (los del banco no se pueden borrar). */
+    /** Borra un movimiento (compra anulada, repetida o mal leída). */
     fun borrarMovimiento(id: Long) {
         viewModelScope.launch {
             try {
@@ -186,6 +194,39 @@ class GastosViewModel : ViewModel() {
             }
         }
     }
+
+    /** Acción sobre un movimiento: la hace, avisa y recarga. Si falla, dice por qué. */
+    private fun accion(listo: String, falla: String, hacer: suspend () -> Unit) {
+        viewModelScope.launch {
+            try {
+                hacer()
+                _estado.update { it.copy(mensaje = listo) }
+                cargar()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _estado.update { it.copy(mensaje = "$falla: ${describir(e)}") }
+            }
+        }
+    }
+
+    /** "¿Es la misma compra?" */
+    fun resolverDuplicado(id: Long, misma: Boolean) = accion(
+        if (misma) "Listo: cuenta una sola vez" else "Listo: quedan como dos compras", "No se pudo guardar tu respuesta",
+    ) { api.resolverDuplicado(id, RespuestaDuplicado(misma)) }
+
+    /** Deshace una unión: eran dos compras distintas. */
+    fun separar(id: Long) = accion("Listo: ahora son dos movimientos", "No se pudo separar") { api.separar(id) }
+
+    /** Traspaso entre cuentas propias, devolución, o volver a como estaba. */
+    fun cambiarTipo(id: Long, tipo: String) = accion(
+        when (tipo) {
+            "traspaso" -> "Marcado como traspaso: no es gasto ni ingreso"
+            "reembolso" -> "Marcado como devolución"
+            "ingreso" -> "Marcado como ingreso"
+            else -> "Marcado como gasto"
+        }, "No se pudo cambiar",
+    ) { api.cambiarTipo(id, CambioTipo(tipo)) }
 
     fun avisar(texto: String) = _estado.update { it.copy(mensaje = texto) }
     fun mensajeMostrado() = _estado.update { it.copy(mensaje = null) }
@@ -254,6 +295,15 @@ class GastosViewModel : ViewModel() {
         }
     }
 
+    /** Tras un error: quita la pregunta y el error, y vuelve a preguntar lo mismo (sin repetirla en el chat). */
+    fun reintentarPregunta() {
+        val i = _estado.value.chatActivo
+        if (_estado.value.pensando) return
+        val (sinError, pregunta) = sinIntentoFallido(chats[i]) ?: return
+        chats[i] = sinError
+        preguntar(pregunta)
+    }
+
     /** Vacía la conversación abierta (la otra se mantiene). */
     fun limpiarChat() {
         val i = _estado.value.chatActivo
@@ -273,13 +323,13 @@ class GastosViewModel : ViewModel() {
     }
 
     private fun describir(e: Exception): String = when (e) {
-        is SinCredencialesException -> "faltan las claves de conexión (pestaña Capturas → Conexión)"
-        is java.net.UnknownHostException -> "no se encuentra el servidor (¿ya está publicado en Render?)"
+        is SinCredencialesException -> "faltan las claves de conexión (Ajustes → Conexión)"
+        is java.net.UnknownHostException -> "no se encuentra el servidor (¿tienes internet?)"
         is java.net.SocketTimeoutException -> "el servidor tardó demasiado en responder"
         is retrofit2.HttpException -> when (e.code()) {
-            401 -> "la API key no coincide con la de Render (revisa Conexión)"
+            401 -> "la clave del servidor no es correcta (revisa Ajustes → Conexión)"
             429 -> "demasiados intentos fallidos; espera unos minutos"
-            404 -> "el servidor no tiene esa ruta (¿URL correcta?)"
+            404 -> "no se encontró (quizás ya no existe)"
             409 -> "ya estaba registrado (llegó por otra vía)"
             else -> "el servidor respondió ${e.code()}"
         }

@@ -8,18 +8,32 @@ import java.util.List;
 public final class Modelos {
     private Modelos() {}
 
-    /** origen: "notificacion", "gmail", "comprobante" o "manual" (solo los "manual" se pueden borrar desde la app). */
+    /**
+     * origen: "notificacion", "gmail", "comprobante" o "manual".
+     * tipo: "gasto", "ingreso", "pago_tarjeta", "traspaso" (entre cuentas propias) o "reembolso" (devolución de una compra).
+     * reembolsado: cuánto te devolvieron de esta compra. reembolsoDe: la compra que devuelve este reembolso.
+     * posibleDuplicadoDe: movimiento con el que se parece (la app pregunta). avisosUnidos: avisos que eran esta misma compra.
+     * tipoOriginal: el tipo con que llegó, si lo cambiaste a mano.
+     */
     public record Transaccion(long id, OffsetDateTime fecha, BigDecimal monto, String moneda,
-                              String comercio, String categoria, String tarjeta, String tipo, String origen) {
+                              String comercio, String categoria, String tarjeta, String tipo, String origen,
+                              BigDecimal reembolsado, Long reembolsoDe, Long posibleDuplicadoDe, int avisosUnidos, String tipoOriginal) {
         public Transaccion(long id, OffsetDateTime fecha, BigDecimal monto, String moneda,
                            String comercio, String categoria, String tarjeta, String tipo) {
-            this(id, fecha, monto, moneda, comercio, categoria, tarjeta, tipo, null);
+            this(id, fecha, monto, moneda, comercio, categoria, tarjeta, tipo, null, null, null, null, 0, null);
+        }
+
+        public Transaccion conMonto(BigDecimal nuevo) {
+            return new Transaccion(id, fecha, nuevo, moneda, comercio, categoria, tarjeta, tipo, origen,
+                    reembolsado, reembolsoDe, posibleDuplicadoDe, avisosUnidos, tipoOriginal);
         }
 
         public boolean esIngreso() { return "ingreso".equals(tipo); }
         /** Solo los gastos suman al gasto del mes: el pago de la tarjeta de crédito no (sus compras ya se contaron). */
         public boolean esGasto() { return "gasto".equals(tipo); }
         public boolean esPagoTarjeta() { return "pago_tarjeta".equals(tipo); }
+        public boolean esTraspaso() { return "traspaso".equals(tipo); }
+        public boolean esReembolso() { return "reembolso".equals(tipo); }
         public boolean esTransferencia() { return "Transferencias".equals(categoria); }
 
         /** Nombre limpio para mostrar en la app ("PAYU UBER TRIP SANTIAGO CHL" → "Uber"). */
@@ -52,6 +66,11 @@ public final class Modelos {
     public record CambioCategoria(String categoria) {}
 
     public record CambioMonto(BigDecimal monto) {}
+
+    public record CambioTipo(String tipo) {}
+
+    /** Respuesta a "¿Es la misma compra?". */
+    public record RespuestaDuplicado(Boolean misma) {}
 
     /** Movimiento agregado a mano en la app (efectivo, transferencias que no avisan). fecha null = ahora. */
     public record NuevoMovimiento(String tipo, BigDecimal monto, String comercio, String categoria, OffsetDateTime fecha) {}

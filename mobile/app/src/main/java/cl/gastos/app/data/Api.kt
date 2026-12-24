@@ -58,22 +58,46 @@ data class Transaccion(
     val comercio: String,
     val categoria: String?,
     val tarjeta: String?,
-    val tipo: String?,      // "gasto", "ingreso" o "pago_tarjeta"
+    val tipo: String?,      // "gasto", "ingreso", "pago_tarjeta", "traspaso" (cuentas propias) o "reembolso" (devolución)
     val nombre: String? = null,   // nombre limpio para mostrar ("Uber" en vez de "PAYU UBER TRIP SANTIAGO CHL")
     val origen: String? = null,   // "notificacion", "gmail", "comprobante" o "manual"
+    val reembolsado: Double? = null,       // cuánto te devolvieron de esta compra
+    val reembolsoDe: Long? = null,         // la compra que devuelve este reembolso
+    val posibleDuplicadoDe: Long? = null,  // se parece a este otro movimiento: la app pregunta
+    val avisosUnidos: Int = 0,             // avisos que eran esta misma compra
+    val tipoOriginal: String? = null,      // el tipo con que llegó, si lo cambiaste a mano
 ) {
     val esIngreso: Boolean get() = tipo == "ingreso"
     /** Pago de la tarjeta de crédito: se muestra, pero no es gasto (sus compras ya se contaron). */
     val esPagoTarjeta: Boolean get() = tipo == "pago_tarjeta"
     /** Lo único que suma al gasto del día o del mes. */
-    val esGasto: Boolean get() = !esIngreso && !esPagoTarjeta
+    val esGasto: Boolean get() = tipo == null || tipo == "gasto"
+    val esTraspaso: Boolean get() = tipo == "traspaso"
+    val esReembolso: Boolean get() = tipo == "reembolso"
+    /** Lo que de verdad gastaste: el monto menos lo que te devolvieron. 0 si no es un gasto. */
+    val gastoNeto: Double get() = if (esGasto) (monto - (reembolsado ?: 0.0)).coerceAtLeast(0.0) else 0.0
     /** Agregado a mano en la app: es el único tipo de movimiento que se puede borrar. */
     val esManual: Boolean get() = origen == "manual"
     val esTransferencia: Boolean get() = categoria == "Transferencias"
     val nombreVisible: String get() = nombre?.takeIf { it.isNotBlank() } ?: comercio
 }
 
-/** Tu dinero real: el monto que indicaste más ingresos y menos gastos registrados desde entonces. */
+/** Cambios de tipo que tienen sentido para un movimiento (los mismos que acepta el servidor), con su texto. */
+fun opcionesDeTipo(t: Transaccion): List<Pair<String, String>> = when (t.tipoOriginal ?: t.tipo ?: "gasto") {
+    "gasto" -> listOf("gasto", "traspaso")
+    "ingreso", "reembolso" -> listOf("ingreso", "traspaso", "reembolso")
+    "traspaso" -> listOf("gasto", "ingreso", "traspaso")
+    else -> emptyList()
+}.filter { it != (t.tipo ?: "gasto") }.map {
+    it to when (it) {
+        "traspaso" -> "🔁 Es un traspaso entre mis cuentas"
+        "reembolso" -> "↩️ Es la devolución de una compra"
+        "ingreso" -> "💰 Es un ingreso"
+        else -> "💸 Es un gasto"
+    }
+}
+
+/** Tu dinero, estimado: el monto que indicaste más ingresos y menos gastos registrados desde entonces. */
 data class Saldo(
     val configurado: Boolean,
     val base: Double?,
@@ -86,6 +110,11 @@ data class Saldo(
 data class CambioSaldo(val monto: Double)
 
 data class CambioMonto(val monto: Double)
+
+data class CambioTipo(val tipo: String)
+
+/** Respuesta a "¿Es la misma compra?". */
+data class RespuestaDuplicado(val misma: Boolean)
 
 /** Movimiento agregado a mano (efectivo, transferencias que no avisan). fecha: ISO con zona; null = ahora. */
 data class NuevoMovimiento(val tipo: String, val monto: Long, val comercio: String, val categoria: String?, val fecha: String?)
@@ -121,7 +150,8 @@ interface GastosApi {
     suspend fun recomendaciones(@Query("mes") mes: String? = null): List<Recomendacion>
 
     @GET("api/transacciones")
-    suspend fun transacciones(@Query("mes") mes: String? = null, @Query("pagosTarjeta") pagosTarjeta: Boolean = true): List<Transaccion>
+    suspend fun transacciones(@Query("mes") mes: String? = null, @Query("pagosTarjeta") pagosTarjeta: Boolean = true,
+                              @Query("traspasos") traspasos: Boolean = true): List<Transaccion>
 
     @GET("api/categorias")
     suspend fun categorias(): List<Categoria>
@@ -137,6 +167,15 @@ interface GastosApi {
 
     @PATCH("api/transacciones/{id}/monto")
     suspend fun corregirMonto(@Path("id") id: Long, @Body body: CambioMonto)
+
+    @PATCH("api/transacciones/{id}/tipo")
+    suspend fun cambiarTipo(@Path("id") id: Long, @Body body: CambioTipo)
+
+    @POST("api/transacciones/{id}/duplicado")
+    suspend fun resolverDuplicado(@Path("id") id: Long, @Body body: RespuestaDuplicado)
+
+    @POST("api/transacciones/{id}/separar")
+    suspend fun separar(@Path("id") id: Long)
 
     @POST("api/transacciones")
     suspend fun agregarMovimiento(@Body body: NuevoMovimiento)
@@ -200,10 +239,10 @@ object ChatCliente {
             .post(body.toRequestBody(JSON))
             .build()
         Red.http.newCall(req).execute().use { resp ->
-            if (resp.code == 401 || resp.code == 403) error("El token del asistente no coincide con n8n (revisa Conexión)")
-            if (resp.code == 404) error("El asistente no está activo en n8n")
+            if (resp.code == 401 || resp.code == 403) error("La clave del asistente no es correcta (revisa Ajustes → Conexión)")
+            if (resp.code == 404) error("El asistente no está disponible")
             if (resp.code == 429) error("Hiciste muchas preguntas seguidas. Espera un rato y vuelve a intentar")
-            if (!resp.isSuccessful) error("n8n respondió ${resp.code}")
+            if (!resp.isSuccessful) error("El asistente respondió ${resp.code}")
             val r = gson.fromJson(resp.body.string(), Respuesta::class.java)
             r?.respuesta?.takeIf { it.isNotBlank() } ?: error("Respuesta vacía")
         }

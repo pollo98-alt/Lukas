@@ -37,12 +37,35 @@ public class AnalisisService {
     // ------------------------------------------------------------------ API pública
 
     /**
-     * Movimientos del mes. Los pagos de la tarjeta solo van si la app los pide (pagosTarjeta): las versiones
-     * anteriores de la app sumarían como gasto todo lo que no es ingreso.
+     * Movimientos del mes. Los pagos de la tarjeta, los traspasos y las devoluciones solo van si la app los pide:
+     * las versiones anteriores sumarían como gasto todo tipo que no conocen.
      */
-    public List<Transaccion> transacciones(int usuario, YearMonth mes, boolean pagosTarjeta) {
-        var l = repo.listar(usuario, inicio(mes), inicio(mes.plusMonths(1)));
-        return pagosTarjeta ? l : l.stream().filter(t -> !t.esPagoTarjeta()).toList();
+    public List<Transaccion> transacciones(int usuario, YearMonth mes, boolean pagosTarjeta, boolean traspasos) {
+        return repo.listar(usuario, inicio(mes), inicio(mes.plusMonths(1))).stream()
+                .filter(t -> pagosTarjeta || !t.esPagoTarjeta())
+                .filter(t -> traspasos || !t.esTraspaso() && !t.esReembolso())
+                .toList();
+    }
+
+    /**
+     * Para los totales: cada compra vale lo que pagaste menos lo que te devolvieron. Si te devolvieron todo, la compra
+     * no cuenta. (En el historial se sigue viendo el monto original.)
+     */
+    static List<Transaccion> netear(List<Transaccion> l) {
+        Map<Long, BigDecimal> devuelto = new HashMap<>();
+        for (Transaccion t : l) {
+            if (t.reembolsado() != null) devuelto.put(t.id(), t.reembolsado());
+        }
+        for (Transaccion t : l) {
+            // La lista puede no traer "reembolsado": se calcula con las devoluciones que sí están
+            if (t.esReembolso() && t.reembolsoDe() != null && l.stream().noneMatch(c -> c.id() == t.reembolsoDe() && c.reembolsado() != null))
+                devuelto.merge(t.reembolsoDe(), t.monto(), BigDecimal::add);
+        }
+        if (devuelto.isEmpty()) return l;
+        return l.stream()
+                .map(t -> t.esGasto() && devuelto.containsKey(t.id()) ? t.conMonto(t.monto().subtract(devuelto.get(t.id())).max(BigDecimal.ZERO)) : t)
+                .filter(t -> !t.esGasto() || t.monto().signum() > 0)
+                .toList();
     }
 
     public ResumenMes resumen(int usuario, YearMonth mes) {
@@ -290,7 +313,7 @@ public class AnalisisService {
 
     private Datos cargar(int usuario, YearMonth mes) {
         var hist = repo.listar(usuario, inicio(mes.minusMonths(MESES_HISTORIAL)), inicio(mes.plusMonths(1)));
-        return new Datos(hist, repo.categorias(usuario));
+        return new Datos(netear(hist), repo.categorias(usuario));
     }
 
     private OffsetDateTime inicio(YearMonth mes) {

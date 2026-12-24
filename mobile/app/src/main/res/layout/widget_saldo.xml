@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Widget "Saldo disponible" de la pantalla de inicio (WidgetSaldo.kt) -->
+<!-- Widget "Saldo estimado" de la pantalla de inicio (WidgetSaldo.kt) -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/widget_raiz"
     android:layout_width="match_parent"
@@ -12,8 +12,8 @@
     <TextView
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:text="Lukas · Saldo disponible"
-        android:textColor="#D9FFFFFF"
+        android:text="Lukas · Saldo estimado"
+        android:textColor="#FFFFFF"
         android:textSize="13sp" />
 
     <TextView
@@ -29,7 +29,7 @@
         android:id="@+id/widget_gastado"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:textColor="#E6FFFFFF"
+        android:textColor="#FFFFFF"
         android:textSize="13sp"
         android:maxLines="1" />
 
@@ -38,6 +38,6 @@
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_marginTop="2dp"
-        android:textColor="#99FFFFFF"
+        android:textColor="#FFFFFF"
         android:textSize="11sp" />
 </LinearLayout>

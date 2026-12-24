@@ -34,6 +34,8 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.text.TextAutoSize
 
 /**
  * Barra de pestañas flotante en forma de cápsula (idea tomada de la "Bottom Nav Bar" de 21st.dev, pasada a Compose).
@@ -42,24 +44,54 @@ import androidx.compose.ui.unit.dp
 @Composable
 fun BarraNavegacion(titulos: List<String>, iconos: List<ImageVector>, elegida: Int, alElegir: (Int) -> Unit) {
     val vibrar = LocalHapticFeedback.current
-    Box(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 10.dp),
-        contentAlignment = Alignment.Center) {
-        Surface(
-            shape = RoundedCornerShape(32.dp),
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 2.dp,
-            shadowElevation = 10.dp,
-        ) {
-            Row(Modifier.padding(6.dp).selectableGroup(), horizontalArrangement = Arrangement.spacedBy(2.dp),
-                verticalAlignment = Alignment.CenterVertically) {
-                titulos.forEachIndexed { i, titulo ->
-                    ItemNavegacion(titulo, iconos[i], i == elegida) {
-                        if (i != elegida) vibrar.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        alElegir(i)
-                    }
+    // Sin ancho para "ícono + nombre", las cinco se reparten el espacio (antes las últimas quedaban fuera de la pantalla)
+    val angosta = faltaAncho()
+    Surface(
+        shape = RoundedCornerShape(32.dp),
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 2.dp,
+        shadowElevation = 10.dp,
+    ) {
+        Row(Modifier.padding(6.dp).selectableGroup(), horizontalArrangement = Arrangement.spacedBy(if (angosta) 0.dp else 2.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            titulos.forEachIndexed { i, titulo ->
+                val tocar = {
+                    if (i != elegida) vibrar.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    alElegir(i)
                 }
+                if (angosta) ItemCompacto(titulo, iconos[i], i == elegida, Modifier.weight(1f), tocar)
+                else ItemNavegacion(titulo, iconos[i], i == elegida, tocar)
             }
         }
+    }
+}
+
+/** Zona inferior: el lugar de las pestañas, sobre el fondo y fuera de la barra del sistema. */
+@Composable
+fun ZonaInferior(pestanas: @Composable () -> Unit) {
+    Box(
+        Modifier.fillMaxWidth()
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
+            .padding(horizontal = Espacio.l, vertical = 10.dp),
+        contentAlignment = Alignment.Center,
+    ) { pestanas() }
+}
+
+/** Pestaña para pantallas angostas o letra grande: el nombre va debajo del ícono y se achica si no cabe. */
+@Composable
+private fun ItemCompacto(titulo: String, icono: ImageVector, elegido: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    val tinta = if (elegido) cs.primary else cs.onSurfaceVariant
+    Column(
+        modifier.heightIn(min = 52.dp).clip(RoundedCornerShape(24.dp))
+            .background(if (elegido) cs.primary.copy(alpha = 0.14f) else Color.Transparent)
+            .selectable(selected = elegido, onClick = onClick, role = Role.Tab).padding(horizontal = 4.dp, vertical = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
+    ) {
+        Icon(icono, contentDescription = null, tint = tinta, modifier = Modifier.size(22.dp))
+        Text(titulo, color = tinta, style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false,
+            fontWeight = if (elegido) FontWeight.Bold else FontWeight.Medium,
+            autoSize = TextAutoSize.StepBased(minFontSize = 7.sp, maxFontSize = 11.sp, stepSize = 0.5.sp))
     }
 }
 
@@ -85,7 +117,7 @@ private fun ItemNavegacion(titulo: String, icono: ImageVector, elegido: Boolean,
             .padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(icono, contentDescription = titulo, tint = tinta,
+        Icon(icono, contentDescription = if (elegido) null else titulo, tint = tinta,
             modifier = Modifier.size(24.dp).graphicsLayer { scaleX = escala; scaleY = escala })
         AnimatedVisibility(elegido,
             enter = fadeIn(spring(stiffness = Spring.StiffnessMediumLow)) + expandHorizontally(expandFrom = Alignment.Start),

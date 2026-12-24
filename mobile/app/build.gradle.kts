@@ -24,8 +24,8 @@ android {
         applicationId = "cl.gastos.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 28
-        versionName = "0.9.16"
+        versionCode = 33
+        versionName = "0.9.21"
         buildConfigField("String", "API_URL", "\"${props.getProperty("API_URL", "http://10.0.2.2:8080/")}\"")
         buildConfigField("String", "N8N_WEBHOOK_URL", "\"${props.getProperty("N8N_WEBHOOK_URL", "")}\"")
         // Opcional: URL del asistente IA (si se deja vacía se usa .../webhook/gastos-chat)
@@ -53,7 +53,9 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            signingConfig = signingConfigs.findByName("release")
+            // Sin keystore.properties se firma con la llave de siempre (debug.keystore del PC del dueño): es la que tienen
+            // las apps instaladas y Android rechaza una actualización con otra. Cambiarla exige un plan de migración.
+            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
         }
         // Versión DEMO para capturas y videos promocionales: datos inventados (data/DatosDemo.kt), sin internet,
         // sin claves ni huella. Se instala APARTE de la app real (cl.gastos.app.demo):

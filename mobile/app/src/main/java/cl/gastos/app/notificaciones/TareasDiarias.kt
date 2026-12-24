@@ -23,7 +23,8 @@ import java.util.concurrent.TimeUnit
  *  - actualiza el widget de saldo,
  *  - revisa las alertas de presupuesto,
  *  - el día 1 (hasta el 3, por si el teléfono estuvo apagado) avisa el resumen del mes anterior,
- *  - avisa 2 días antes de un cobro que se repite cada mes.
+ *  - avisa 2 días antes de un cobro que se repite cada mes,
+ *  - vuelve a conectar la lectura de avisos del banco si Android la apagó (o avisa si falta el permiso).
  * Cada aviso sale una sola vez (Preferencias.marcarAlertaNueva). Usa la misma API que la app: sin costo extra.
  */
 class TareasDiarias(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, params) {
@@ -50,6 +51,17 @@ class TareasDiarias(ctx: Context, params: WorkerParameters) : CoroutineWorker(ct
         val api = ApiClient.api
         val hoy = LocalDate.now()
 
+        // 0) Lectura de los avisos del banco: sin ella no se registra nada y no se nota
+        runCatching {
+            if (NotificacionListener.asegurarConexion(ctx)) EnvioWorker.programar(ctx)
+            else if (!BuildConfig.DEMO) {
+                val clave = "permiso_${hoy.year}_${hoy.dayOfYear / 7}"   // como mucho una vez por semana
+                if (!Preferencias.alertaEnviada(ctx, clave) && Notificar.enviar(ctx, Notificar.AVISOS, "permiso".hashCode(),
+                        "⚠️ Lukas no está leyendo los avisos del banco", "Tus compras no se están registrando. Abre Lukas y activa el acceso a notificaciones.",
+                        "Lukas necesita tu atención")) Preferencias.marcarAlertaNueva(ctx, clave)
+            }
+        }
+
         // 1) Widget
         runCatching {
             val r = api.resumen(null)
@@ -63,7 +75,8 @@ class TareasDiarias(ctx: Context, params: WorkerParameters) : CoroutineWorker(ct
         // 3) Resumen del mes anterior (días 1 a 3)
         if (Preferencias.resumenMensual.value && hoy.dayOfMonth <= 3) runCatching {
             val anterior = YearMonth.from(hoy).minusMonths(1)
-            if (Preferencias.marcarAlertaNueva(ctx, "resumen_$anterior")) {
+            // Se marca como enviado recién al final: si el servidor falla, se reintenta en 6 horas (antes se perdía)
+            if (!Preferencias.alertaEnviada(ctx, "resumen_$anterior")) {
                 val r = api.resumen(anterior.toString())
                 val nombreMes = anterior.month.getDisplayName(TextStyle.FULL, esCL)
                 val comparacion = r.variacionPct?.let {
@@ -74,8 +87,9 @@ class TareasDiarias(ctx: Context, params: WorkerParameters) : CoroutineWorker(ct
                 val texto = "Gastaste ${clp(r.total)}$comparacion." +
                     (r.totalIngresos?.takeIf { it > 0 }?.let { " Recibiste ${clp(it)}." } ?: "") +
                     (top?.let { " Donde más gastaste: ${it.categoria} (${clp(it.total)})." } ?: "")
-                Notificar.enviar(ctx, Notificar.RESUMEN, "resumen_$anterior".hashCode(),
-                    "📊 Tu resumen de $nombreMes", texto, "Tu resumen del mes está listo")
+                if (Notificar.enviar(ctx, Notificar.RESUMEN, "resumen_$anterior".hashCode(),
+                    "📊 Tu resumen de $nombreMes", texto, "Tu resumen del mes está listo"))
+                    Preferencias.marcarAlertaNueva(ctx, "resumen_$anterior")
             }
         }
 

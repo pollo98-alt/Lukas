@@ -15,9 +15,13 @@ class GastosApp : Application() {
         super.onCreate()
         cl.gastos.app.data.Credenciales.iniciar(this)
         cl.gastos.app.data.Preferencias.iniciar(this)
+        cl.gastos.app.ui.montosOcultos = cl.gastos.app.data.Preferencias.montosOcultos.value
+        if (!BuildConfig.DEMO) cl.gastos.app.notificaciones.NotificacionListener.asegurarConexion(this)
         cl.gastos.app.data.Chats.iniciar(this)
         cl.gastos.app.data.Metas.iniciar(this)
         cl.gastos.app.widget.WidgetSaldo.iniciar(this)
+        // En segundo plano: lee la cola de avisos y, si la dejó sin cifrar una versión anterior, la cifra
+        kotlin.concurrent.thread { runCatching { cl.gastos.app.notificaciones.AlmacenCapturas.iniciar(this) } }
         // Widget, alertas, resumen del día 1 y recordatorios de cobros (cada ~6 horas, también con la app cerrada)
         cl.gastos.app.notificaciones.TareasDiarias.programar(this)
         // Al apagar la pantalla la app queda bloqueada al instante (pide huella/patrón al volver).

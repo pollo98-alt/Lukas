@@ -4,6 +4,8 @@
 # Modelos de la API (Api.kt), del asistente (ChatCliente) y la cola local de capturas.
 -keep class cl.gastos.app.data.** { <fields>; <init>(...); }
 -keep class cl.gastos.app.notificaciones.Captura { <fields>; <init>(...); }
+# Respuesta de n8n para el aviso "Compra registrada" (EnvioWorker): sin esto el aviso del release saldría sin monto ni comercio
+-keep class cl.gastos.app.notificaciones.Avisos$Movimiento { <fields>; <init>(...); }
 
 # TypeToken con genéricos (AlmacenCapturas)
 -keep,allowobfuscation,allowshrinking class com.google.gson.reflect.TypeToken

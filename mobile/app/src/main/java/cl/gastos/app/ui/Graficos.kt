@@ -33,6 +33,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import cl.gastos.app.data.*
@@ -61,7 +63,6 @@ fun PantallaGraficos(estado: EstadoUi) {
                 TarjetaRanking("Quién te transfirió", "Plata que recibiste este mes", r.ingresosPorRemitente, colorIngreso, "+")
             }
         }
-        item { Spacer(Modifier.height(8.dp)) }
     }
 }
 
@@ -115,7 +116,7 @@ private fun TarjetaDona(categorias: List<GastoCategoria>, total: Double) {
         Box(Modifier.fillMaxWidth().height(220.dp).padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
             Canvas(
                 Modifier.size(196.dp)
-                    .semantics { contentDescription = "Gasto por categoría: " + segmentos.joinToString(", ") { "${it.nombre} ${Math.round(it.total / total * 100)}%" } }
+                    .semantics { contentDescription = "Gasto por categoría: " + segmentos.joinToString(", ") { "${it.nombre} ${porcentaje(it.total, total)}" } }
                     .pointerInput(segmentos) {
                     detectTapGestures { p ->
                         val c = Offset(size.width / 2f, size.height / 2f)
@@ -146,29 +147,37 @@ private fun TarjetaDona(categorias: List<GastoCategoria>, total: Double) {
                     inicio += barrido
                 }
             }
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Column(Modifier.width(108.dp), horizontalAlignment = Alignment.CenterHorizontally) {   // el hueco de la dona
                 val s = sel?.let { segmentos[it] }
-                Text(s?.let { emojiCategoria(it.nombre) } ?: "Total", style = MaterialTheme.typography.labelLarge,
+                Text(s?.nombre ?: "Total", maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(clp(s?.total ?: total), style = MaterialTheme.typography.titleLarge)
-                if (s != null) Text("${Math.round(s.total / total * 100)}%", style = MaterialTheme.typography.bodySmall,
+                Text(clp(s?.total ?: total), style = MaterialTheme.typography.titleLarge, maxLines = 1,
+                    autoSize = TextAutoSize.StepBased(minFontSize = 12.sp, maxFontSize = 22.sp))
+                if (s != null) Text(porcentaje(s.total, total), style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
         // Leyenda + tabla (la identidad nunca depende solo del color)
+        val angosta = faltaAncho()
         segmentos.forEachIndexed { i, s ->
             Row(
                 Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable { sel = if (sel == i) null else i }
                     .background(if (sel == i) MaterialTheme.colorScheme.surfaceVariant else Color.Transparent)
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                    .heightIn(min = 44.dp).padding(horizontal = 8.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(Modifier.size(12.dp).clip(CircleShape).background(s.color))
                 Spacer(Modifier.width(10.dp))
-                Text(s.nombre, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text("${Math.round(s.total / total * 100)}%", style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.width(44.dp))
-                Text(clp(s.total), fontWeight = FontWeight.SemiBold)
+                // Con poco ancho el monto y el porcentaje bajan bajo el nombre, para no cortarlo
+                Column(Modifier.weight(1f).padding(end = Espacio.s)) {
+                    Text(s.nombre, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    if (angosta) Text("${clp(s.total)} · ${porcentaje(s.total, total)}", style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (!angosta) Text(porcentaje(s.total, total), style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, textAlign = androidx.compose.ui.text.style.TextAlign.End,
+                    modifier = Modifier.widthIn(min = 40.dp).padding(end = Espacio.s))
+                if (!angosta) Text(clp(s.total), fontWeight = FontWeight.SemiBold)
             }
         }
     }
@@ -209,7 +218,7 @@ private fun TarjetaGastosVsIngresos(historial: List<HistorialMes>) {
             Spacer(Modifier.height(4.dp))
             BarraHorizontal(clp(h.gastos), (h.gastos / maximo).toFloat() * crece, cGasto, pista)
         }
-        Text("Esto compara meses. Lo que tienes hoy en la cuenta es el \"Saldo disponible\" de Inicio.",
+        Text("Esto compara meses. Cuánto tienes hoy está en el \"Saldo estimado\" de Inicio.",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(top = 12.dp))
     }
@@ -244,7 +253,8 @@ private fun BarraHorizontal(etiqueta: String, fraccion: Float, color: Color, pis
             Box(Modifier.fillMaxWidth(fraccion.coerceIn(0.01f, 1f)).fillMaxHeight().clip(RoundedCornerShape(7.dp)).background(color))
         }
         Text(etiqueta, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold,
-            textAlign = androidx.compose.ui.text.style.TextAlign.End, modifier = Modifier.width(104.dp))
+            textAlign = androidx.compose.ui.text.style.TextAlign.End, maxLines = 1,
+            modifier = Modifier.widthIn(min = 96.dp).padding(start = Espacio.s))
     }
 }
 
@@ -254,6 +264,7 @@ private fun BarraHorizontal(etiqueta: String, fraccion: Float, color: Color, pis
  * Cuánto llevas gastado día a día (línea que sube), hacia dónde vas a fin de mes (línea punteada) y tu presupuesto
  * total si tienes presupuestos. Responde "¿voy bien o me voy a pasar?" de un vistazo.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TarjetaRitmo(transacciones: List<Transaccion>, mes: YearMonth, r: ResumenMes) {
     val zona = ZoneId.systemDefault()
@@ -264,7 +275,7 @@ private fun TarjetaRitmo(transacciones: List<Transaccion>, mes: YearMonth, r: Re
         val porDia = DoubleArray(dias)
         transacciones.filter { it.esGasto && it.moneda == "CLP" }.forEach { t ->
             runCatching { OffsetDateTime.parse(t.fecha).atZoneSameInstant(zona).dayOfMonth }.getOrNull()
-                ?.let { d -> if (d in 1..dias) porDia[d - 1] += t.monto }
+                ?.let { d -> if (d in 1..dias) porDia[d - 1] += t.gastoNeto }
         }
         var suma = 0.0
         DoubleArray(dias) { i -> suma += porDia[i]; suma }
@@ -289,7 +300,7 @@ private fun TarjetaRitmo(transacciones: List<Transaccion>, mes: YearMonth, r: Re
         val cPresupuesto = colorAviso
         val centro = MaterialTheme.colorScheme.surface
 
-        Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+        FlowRow(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             PuntoLeyenda(cColor, "Llevas")
             if (proyeccion > llevas) PuntoLeyenda(cColor.copy(alpha = 0.5f), "Proyección")
             if (presupuesto != null) PuntoLeyenda(cPresupuesto, "Presupuesto")
@@ -357,11 +368,11 @@ private fun TarjetaRitmo(transacciones: List<Transaccion>, mes: YearMonth, r: Re
 /** Eje de días: 1, 10, 20 y el último, para ubicarse sin saturar. */
 @Composable
 private fun EjeDias(dias: Int) {
-    BoxWithConstraints(Modifier.fillMaxWidth().height(18.dp)) {
+    BoxWithConstraints(Modifier.fillMaxWidth().heightIn(min = 18.dp)) {
         listOf(1, 10, 20, dias).forEach { d ->
             val f = (d - 0.5f) / dias
-            Text("$d", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.offset(x = maxWidth * f - 10.dp).width(20.dp),
+            Text("$d", style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.offset(x = (maxWidth * f - 14.dp).coerceIn(0.dp, maxWidth - 28.dp)).width(28.dp),
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center)
         }
     }
@@ -377,7 +388,7 @@ private fun TarjetaDiaria(transacciones: List<Transaccion>, mes: YearMonth) {
         val arr = DoubleArray(dias)
         transacciones.filter { it.esGasto && it.moneda == "CLP" }.forEach { t ->
             runCatching { OffsetDateTime.parse(t.fecha).atZoneSameInstant(zona).dayOfMonth }.getOrNull()
-                ?.let { d -> if (d in 1..dias) arr[d - 1] += t.monto }
+                ?.let { d -> if (d in 1..dias) arr[d - 1] += t.gastoNeto }
         }
         arr
     }

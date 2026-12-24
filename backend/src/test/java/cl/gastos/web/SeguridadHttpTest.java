@@ -227,8 +227,8 @@ class SeguridadHttpTest {
     }
 
     @Test
-    void borrarSoloMovimientosManuales() throws Exception {
-        when(repo.borrarManual(1, 5L)).thenReturn(true);
+    void borrarSoloMovimientosPropios() throws Exception {
+        when(repo.borrar(1, 5L)).thenReturn(true);
         assertEquals(204, enviar("DELETE", "/api/transacciones/5", "").statusCode());
         assertEquals(404, enviar("DELETE", "/api/transacciones/6", "").statusCode());
     }
@@ -298,5 +298,42 @@ class SeguridadHttpTest {
         assertEquals(400, enviar("POST", "/api/transacciones", "{\"tipo\":\"gasto\",\"monto\":10000000001,\"comercio\":\"x\",\"categoria\":\"Supermercado\"}").statusCode());
         when(repo.categorias(anyInt())).thenReturn(List.of(new Categoria("Supermercado", null, true), new Categoria("Ingresos", null, false)));
         assertEquals(400, enviar("POST", "/api/transacciones", "{\"tipo\":\"gasto\",\"monto\":1,\"comercio\":\"x\",\"categoria\":\"Ingresos\"}").statusCode());
+    }
+
+    @Test
+    void posibleDuplicadoSeResuelveSoloConUnaRespuestaClara() throws Exception {
+        when(repo.resolverDuplicado(1, 7L, true)).thenReturn(true);
+        assertEquals(204, enviar("POST", "/api/transacciones/7/duplicado", "{\"misma\":true}").statusCode());
+        assertEquals(404, enviar("POST", "/api/transacciones/8/duplicado", "{\"misma\":true}").statusCode());
+        assertEquals(400, enviar("POST", "/api/transacciones/7/duplicado", "{}").statusCode());
+        verify(repo, never()).resolverDuplicado(anyInt(), anyLong(), eq(false));
+    }
+
+    @Test
+    void separarUnAvisoUnido() throws Exception {
+        when(repo.separarAviso(1, 7L)).thenReturn(java.util.Optional.of(50L));
+        var r = enviar("POST", "/api/transacciones/7/separar", "{}");
+        assertEquals(200, r.statusCode());
+        assertTrue(r.body().contains("50"));
+        when(repo.separarAviso(1, 8L)).thenReturn(java.util.Optional.empty());
+        assertEquals(404, enviar("POST", "/api/transacciones/8/separar", "{}").statusCode());
+    }
+
+    @Test
+    void cambiarTipoSoloAceptaTiposValidos() throws Exception {
+        when(repo.cambiarTipo(1, 7L, "traspaso")).thenReturn(true);
+        assertEquals(200, enviar("PATCH", "/api/transacciones/7/tipo", "{\"tipo\":\"traspaso\"}").statusCode());
+        assertEquals(409, enviar("PATCH", "/api/transacciones/7/tipo", "{\"tipo\":\"gasto\"}").statusCode());
+        for (String malo : new String[]{"{}", "{\"tipo\":\"pago_tarjeta\"}", "{\"tipo\":\"x\"}"})
+            assertEquals(400, enviar("PATCH", "/api/transacciones/7/tipo", malo).statusCode(), malo);
+    }
+
+    @Test
+    void lasAccionesNuevasTambienPidenClave() throws Exception {
+        for (String ruta : List.of("/api/transacciones/7/duplicado", "/api/transacciones/7/separar")) {
+            var req = HttpRequest.newBuilder(URI.create("http://localhost:" + puerto + ruta)).header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString("{\"misma\":true}")).build();
+            assertEquals(401, http.send(req, HttpResponse.BodyHandlers.ofString()).statusCode());
+        }
     }
 }

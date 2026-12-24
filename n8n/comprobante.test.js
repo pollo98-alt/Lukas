@@ -54,7 +54,7 @@ test('montos grandes y sin n.º de operación usa el id del comprobante', () => 
 test('una transferencia a ti mismo no se cuenta como gasto', () => {
   const t = TEXTO.replace('maria perez', 'Pedro Soto');
   const r = procesarComprobante(body(t), AHORA);
-  assert.equal(r.guardar, false);
+  assert.deepEqual([r.guardar, r.fila.tipo, r.fila.categoria, r.fila.comercio], [true, 'traspaso', null, 'Traspaso entre mis cuentas']);
   assert.match(r.detalle, /propia cuenta/);
   assert.equal(esPropia('PEDRO PABLO SOTO S..', 'pedro soto'), true);
   assert.equal(esPropia('PEDRO PABLO SOTO S..', 'pedro perez'), false);

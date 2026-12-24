@@ -3,7 +3,7 @@
 // Se incrusta en el workflow con generar-workflow.js; se prueba con: node --test n8n/*.test.js
 
 // IMPORT-START (generar-workflow.js incrusta aquí comun.js)
-const { partesChile } = require('./comun.js');
+const { partesChile, netearDevoluciones } = require('./comun.js');
 // IMPORT-END
 
 const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre',
@@ -57,7 +57,7 @@ function hashCorto(s) {
 }
 
 /** ¿El "comercio" es una persona? (quien te transfiere o a quien le transfieres) */
-const esPersona = (f) => f.tipo === 'ingreso' || f.categoria === 'Transferencias';
+const esPersona = (f) => f.tipo === 'ingreso' || f.tipo === 'traspaso' || f.categoria === 'Transferencias';
 
 /**
  * Arma las tres tablas a partir de las filas de Supabase. Solo incluye las del mes indicado (hora de Chile).
@@ -104,7 +104,7 @@ function prepararExportacion(filas, rango) {
   }));
 
   const clp = delMes.filter((f) => (f.moneda || 'CLP') === 'CLP');
-  const gastos = clp.filter((f) => f.tipo === 'gasto');   // el pago de la tarjeta no es gasto (sus compras ya están)
+  const gastos = netearDevoluciones(clp).filter((f) => f.tipo === 'gasto' && f.monto > 0);   // el pago de la tarjeta no es gasto (sus compras ya están)
   const ingresos = clp.filter((f) => f.tipo === 'ingreso');
   const suma = (l) => l.reduce((s, f) => s + f.monto, 0);
   const totalGastos = suma(gastos);

@@ -40,7 +40,7 @@ object Avisos {
 
     private fun dinero(monto: Double, moneda: String?): String =
         if (moneda == "USD") "US$" + String.format(java.util.Locale.forLanguageTag("es-CL"), "%,.2f", monto)
-        else cl.gastos.app.ui.clp(monto)
+        else cl.gastos.app.ui.clpReal(monto)
 
     /** null si n8n no mandó el movimiento (workflow anterior): entonces se usa el aviso de siempre. */
     internal fun textos(m: Movimiento?, detalle: String?): Textos? {
@@ -49,25 +49,30 @@ object Avisos {
         val plata = dinero(monto, m.moneda)
         val esIngreso = m.tipo == "ingreso"
         val esPago = m.tipo == "pago_tarjeta"
-        val esTransferencia = !esIngreso && !esPago && (m.categoria == "Transferencias" || tipo(detalle) == "transferencia")
+        val esTraspaso = m.tipo == "traspaso"
+        val esReembolso = m.tipo == "reembolso"
+        val esTransferencia = !esIngreso && !esPago && !esTraspaso && !esReembolso && (m.categoria == "Transferencias" || tipo(detalle) == "transferencia")
         val titulo = when {
             esIngreso -> "💰 Recibiste $plata"
             esPago -> "💳 Pagaste tu tarjeta: $plata"
+            esTraspaso -> "🔁 Traspaso entre tus cuentas: $plata"
+            esReembolso -> "↩️ Te devolvieron $plata"
             esTransferencia -> "💸 Transferiste $plata"
             else -> "✅ Compra de $plata"
         }
         val lineas = buildList {
-            add(when { esIngreso -> "De: $comercio"; esPago -> comercio; esTransferencia -> "A: $comercio"; else -> "En: $comercio" })
+            add(when { esIngreso || esReembolso -> "De: $comercio"; esPago || esTraspaso -> comercio; esTransferencia -> "A: $comercio"; else -> "En: $comercio" })
             if (esPago) add("No cuenta como gasto: tus compras con la tarjeta ya están registradas")
-            m.categoria?.takeIf { it.isNotBlank() && !esIngreso && !esPago && !esTransferencia }?.let { add("Categoría: $it") }
+            if (esTraspaso) add("No es gasto ni ingreso: la plata sigue siendo tuya")
+            m.categoria?.takeIf { it.isNotBlank() && !esIngreso && !esPago && !esTransferencia && !esTraspaso && !esReembolso }?.let { add("Categoría: $it") }
             val tarjeta = m.tarjeta?.takeIf { Regex("""\d{4}""").matches(it) }?.let { "Tarjeta ••$it" }
             val banco = m.banco?.takeIf { it.isNotBlank() && it != "Manual" }
             listOfNotNull(tarjeta, banco).takeIf { it.isNotEmpty() }?.let { add(it.joinToString(" · ")) }
         }
-        return Textos(titulo, if (esPago) "No cuenta como gasto" else comercio, lineas.joinToString("\n"))
+        return Textos(titulo, if (esPago) "No cuenta como gasto" else if (esTraspaso) "No es gasto ni ingreso" else comercio, lineas.joinToString("\n"))
     }
 
-    /** Un movimiento recién guardado, para la animación dentro de la app. tipo: "compra", "ingreso", "transferencia" o "pago_tarjeta". */
+    /** Un movimiento recién guardado, para la animación dentro de la app. tipo: "compra", "ingreso", "transferencia", "pago_tarjeta", "traspaso" o "reembolso". */
     data class Registro(val tipo: String, val detalle: String)
 
     /**
@@ -79,6 +84,8 @@ object Avisos {
     private fun tipo(detalle: String?): String = when {
         detalle?.startsWith("Ingreso") == true -> "ingreso"
         detalle?.startsWith("Pago de tarjeta") == true -> "pago_tarjeta"
+        detalle?.startsWith("Traspaso") == true -> "traspaso"
+        detalle?.startsWith("Devolución") == true -> "reembolso"
         // n8n responde "Comercio · Categoría"; una transferencia enviada termina en "· Transferencias"
         detalle?.startsWith("Transferencia") == true || detalle?.endsWith("· Transferencias") == true -> "transferencia"
         else -> "compra"
@@ -87,6 +94,8 @@ object Avisos {
     private fun titulo(detalle: String?): String = when (tipo(detalle)) {
         "ingreso" -> "💰 Ingreso registrado"
         "pago_tarjeta" -> "💳 Pago de tarjeta registrado"
+        "traspaso" -> "🔁 Traspaso entre tus cuentas"
+        "reembolso" -> "↩️ Devolución registrada"
         "transferencia" -> "💸 Transferencia registrada"
         else -> "✅ Compra registrada"
     }

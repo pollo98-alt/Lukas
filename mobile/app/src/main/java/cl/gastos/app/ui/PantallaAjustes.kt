@@ -60,6 +60,9 @@ fun PantallaAjustes(volver: () -> Unit, abrirConexion: () -> Unit) {
             Text("Notificaciones que se escuchan", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
             Text("Si una compra no se registra, revisa aquí si la app del banco aparece con ✔ mientras su aviso esté visible.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.height(4.dp))
+            Text("Lukas escucha a: " + NotificacionListener.BANCOS.values.sorted().joinToString(", ") + ".",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.height(8.dp))
             OutlinedButton(onClick = { paquetes = NotificacionListener.activo?.paquetesActivos() ?: emptyList() }) {
                 Text("¿Qué apps tienen notificaciones ahora?")
@@ -67,7 +70,7 @@ fun PantallaAjustes(volver: () -> Unit, abrirConexion: () -> Unit) {
             paquetes?.let { lista ->
                 Text(
                     if (lista.isEmpty()) "Ninguna (o falta el permiso de acceso a notificaciones)."
-                    else lista.joinToString("\n") { p -> (if (NotificacionListener.esPaqueteBanco(p)) "✔ " else "• ") + p },
+                    else lista.joinToString("\n") { p -> (if (NotificacionListener.esPaqueteBanco(p)) "✔ " else "• ") + NotificacionListener.nombreApp(p) },
                     style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp),
                 )
             }

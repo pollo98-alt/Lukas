@@ -23,6 +23,14 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import kotlinx.coroutines.delay
 
 private val SUGERENCIAS = listOf(
@@ -38,6 +46,7 @@ private val SUGERENCIAS = listOf(
 fun PantallaAsistente(
     estado: EstadoUi,
     preguntar: (String) -> Unit,
+    reintentar: () -> Unit,
     limpiar: () -> Unit,
     cambiarChat: (Int) -> Unit,
     respuestaEscrita: () -> Unit,
@@ -58,13 +67,13 @@ fun PantallaAsistente(
 
         if (estado.chat.isEmpty()) {
             Column(
-                Modifier.weight(1f).fillMaxWidth().padding(24.dp),
+                Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(24.dp),
                 verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 val flota = androidx.compose.animation.core.rememberInfiniteTransition(label = "flota")
                 val dy by flota.animateFloat(0f, -10f, androidx.compose.animation.core.infiniteRepeatable(
                     androidx.compose.animation.core.tween(1400, easing = Suave), androidx.compose.animation.core.RepeatMode.Reverse), label = "dy")
-                Text("✨", fontSize = 44.sp, modifier = Modifier.graphicsLayer { translationY = dy })
+                Text("✨", fontSize = 44.sp, modifier = Modifier.graphicsLayer { translationY = dy }.clearAndSetSemantics { })
                 Spacer(Modifier.height(8.dp))
                 Text("Pregúntale a Gemini sobre tus gastos", style = MaterialTheme.typography.titleMedium)
                 Text("Usa tus movimientos de los últimos 90 días.", style = MaterialTheme.typography.bodyMedium,
@@ -85,7 +94,8 @@ fun PantallaAsistente(
             ) {
                 itemsIndexed(estado.chat, key = { i, _ -> "c${estado.chatActivo}m$i" }) { i, m ->
                     Box(Modifier.animateItem().entradaEscalonada(0, 0)) {
-                        Burbuja(m, escribir = i == estado.ultimaRespuestaNueva, alTerminar = respuestaEscrita)
+                        Burbuja(m, escribir = i == estado.ultimaRespuestaNueva, alTerminar = respuestaEscrita,
+                            reintentar = if (m.error && i == estado.chat.lastIndex && !estado.pensando) reintentar else null)
                     }
                 }
                 if (estado.pensando) item(key = "pensando") {
@@ -102,14 +112,14 @@ fun PantallaAsistente(
                 value = texto, onValueChange = { if (it.length <= 500) texto = it },
                 modifier = Modifier.weight(1f),
                 placeholder = { Text("Escribe tu pregunta…") },
-                shape = RoundedCornerShape(24.dp), maxLines = 4,
+                shape = Forma.campo, maxLines = 4,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                 keyboardActions = KeyboardActions(onSend = { enviar() }),
             )
             Spacer(Modifier.width(8.dp))
             FilledIconButton(onClick = enviar, enabled = texto.isNotBlank() && !estado.pensando,
                 modifier = Modifier.size(52.dp)) {
-                Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Enviar")
+                Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Enviar pregunta")
             }
         }
     }
@@ -150,7 +160,8 @@ private fun SelectorChats(estado: EstadoUi, cambiarChat: (Int) -> Unit, limpiar:
 }
 
 @Composable
-private fun Burbuja(m: Mensaje, pensando: Boolean = false, escribir: Boolean = false, alTerminar: () -> Unit = {}) {
+private fun Burbuja(m: Mensaje, pensando: Boolean = false, escribir: Boolean = false, alTerminar: () -> Unit = {},
+                    reintentar: (() -> Unit)? = null) {
     val cs = MaterialTheme.colorScheme
     val esUsuario = m.rol == "usuario"
     val (fondo, tinta) = when {
@@ -172,21 +183,32 @@ private fun Burbuja(m: Mensaje, pensando: Boolean = false, escribir: Boolean = f
         alTerminar()
     }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = if (esUsuario) Arrangement.End else Arrangement.Start) {
-        if (!esUsuario) { Text("✨", fontSize = 18.sp, modifier = Modifier.padding(top = 6.dp, end = 6.dp)) }
+        if (!esUsuario) { Text(if (m.error) "⚠️" else "✨", fontSize = 18.sp, modifier = Modifier.padding(top = 6.dp, end = 6.dp).clearAndSetSemantics { }) }
         Box(
-            Modifier.widthIn(max = 300.dp)
+            Modifier.weight(1f, fill = false).widthIn(max = 480.dp)   // en tablets la línea no se hace eterna
+                .padding(start = if (esUsuario) 40.dp else 0.dp, end = if (esUsuario) 0.dp else 16.dp)
+                .semantics { if (!esUsuario) liveRegion = LiveRegionMode.Polite }
                 .clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp,
                     bottomStart = if (esUsuario) 20.dp else 6.dp, bottomEnd = if (esUsuario) 6.dp else 20.dp))
                 .background(fondo).padding(horizontal = 14.dp, vertical = 10.dp),
         ) {
             if (pensando) {
-                Box(Modifier.padding(vertical = 6.dp, horizontal = 4.dp)) { PuntosEscribiendo(tinta.copy(alpha = 0.7f)) }
+                Row(Modifier.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Revisando tus movimientos", color = cs.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+                    Spacer(Modifier.width(10.dp))
+                    PuntosEscribiendo(tinta.copy(alpha = 0.7f))
+                }
             } else {
                 // El texto completo invisible reserva el tamaño final: la burbuja no "salta" mientras se escribe
+                Column {
                 Box {
                     if (visibles < completo.length) Text(completo, color = androidx.compose.ui.graphics.Color.Transparent,
-                        style = MaterialTheme.typography.bodyMedium)
-                    Text(completo.take(visibles), color = tinta, style = MaterialTheme.typography.bodyMedium)
+                        style = MaterialTheme.typography.bodyMedium, modifier = Modifier.clearAndSetSemantics { })
+                    // Se puede mantener presionado para copiar un monto o la respuesta
+                    SelectionContainer { Text(completo.take(visibles), color = tinta, style = MaterialTheme.typography.bodyMedium) }
+                }
+                if (reintentar != null) TextButton(onClick = reintentar, contentPadding = PaddingValues(0.dp),
+                    colors = ButtonDefaults.textButtonColors(contentColor = tinta)) { Text("Reintentar", fontWeight = FontWeight.Bold) }
                 }
             }
         }

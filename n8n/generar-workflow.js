@@ -46,40 +46,84 @@ function logica(archivo) {
   return codigo.replace(/\/\/ IMPORT-START[\s\S]*?\/\/ IMPORT-END\n?/, () => comun);
 }
 
-/**
- * Expresión n8n: datos del movimiento guardado para el aviso de la app (monto y nombre completo del comercio).
- * nodo: nodo Code cuya salida trae "fila". Solo campos para mostrar (nada del texto original del banco).
- */
-const movimientoParaApp = (nodo) => {
-  const f = `$('${nodo}').item.json.fila`;
-  return `(${f} ? { tipo: ${f}.tipo, monto: ${f}.monto, moneda: ${f}.moneda, comercio: ${f}.comercio, `
-    + `categoria: ${f}.categoria, tarjeta: ${f}.tarjeta, banco: ${f}.banco } : null)`;
-};
+/** Quita los comentarios de línea completa: en n8n solo ocupan espacio (la explicación vive en n8n/*.js). */
+const sinComentarios = (codigo) => codigo.replace(/^[ \t]*\/\*\*[\s\S]*?\*\/[ \t]*\n/gm, '').replace(/^[ \t]*\/\/.*\n/gm, '');
 
 /**
- * Nodo que inserta en Supabase. La secret key va en la credencial Header Auth "Supabase secret key"
+ * Quita de un nodo Code las funciones y constantes de primer nivel que no usa (ni directa ni indirectamente).
+ * Es conservador: si el nombre aparece en cualquier parte del código que sí queda, se conserva.
+ */
+function soloUsado(codigo) {
+  const partes = codigo.split(/^(?=(?:async function|function|const|let) [A-Za-z_$]|return |if \(|for \()/m)
+    .map((texto) => ({ texto, nombre: (texto.match(/^(?:async function|function|const|let) ([\w$]+)\b(?! *,)/) || [])[1] }));
+  const cola = partes.length - 1;
+  const queda = new Set(partes.map((p, i) => (p.nombre && i !== cola && /^(?:async function|function|const [\w$]+ = )/.test(p.texto) && terminaSola(p.texto) ? null : i)).filter((i) => i !== null));
+  for (let cambio = true; cambio;) {
+    cambio = false;
+    const usado = [...queda].map((i) => partes[i].texto).join('\n');
+    partes.forEach((p, i) => {
+      if (!queda.has(i) && new RegExp('(?<![\\w$])' + p.nombre.replace(/\$/g, '\\$') + '(?![\\w$])').test(usado)) { queda.add(i); cambio = true; }
+    });
+  }
+  return partes.filter((_, i) => queda.has(i)).map((p) => p.texto).join('');
+}
+/** true si el trozo es solo una declaración completa (nada suelto después que se ejecute). */
+const terminaSola = (texto) => {
+  try { new Function(texto); } catch { return false; }
+  return !/^(?:if|for|while|return|try|await|[\w$.]+\(|[\w$.]+ ?=(?!=))/m.test(texto.replace(/^.*\n?/, ''));
+};
+
+/** Código con SOLO estas constantes y funciones: los nodos chicos no necesitan llevar toda la lógica. */
+const soloEsto = (cosas) => Object.entries(cosas)
+  .map(([nombre, v]) => `const ${nombre} = ${typeof v === 'function' ? v.toString() : JSON.stringify(v)};`).join('\n');
+
+/**
+ * Nodo "Preparar respuesta": lo que de verdad pasó en la base (guardado, unido a otro aviso, posible duplicado...).
+ * intento: código que obtiene lo que se quiso guardar. entrada: nodo que trae "codigo" (401/429) si no se aceptó.
+ */
+const nodoRespuesta = (id, position, intento, entrada) => ({
+  id, name: 'Preparar respuesta', type: 'n8n-nodes-base.code', typeVersion: 2, position,
+  parameters: {
+    mode: 'runOnceForEachItem',
+    jsCode: `${soloEsto({ respuestaApp: require('./ia-notificacion.js').respuestaApp })}
+const intento = ${intento};
+const guardado = $('Guardar en Supabase').isExecuted ? $json : null;
+return { json: { codigo: $('${entrada}').item.json.codigo || 200, respuesta: respuestaApp(intento, guardado) } };
+`,
+  },
+});
+/** Nodo final de los webhooks. 429 si se pasó el límite: la app reintenta más tarde (con 200 la daría por descartada). */
+const nodoResponder = (id, position) => ({
+  id, name: 'Responder a la app', type: 'n8n-nodes-base.respondToWebhook', typeVersion: 1.1, position,
+  parameters: {
+    respondWith: 'json', responseBody: '={{ JSON.stringify($json.respuesta) }}',
+    options: { responseCode: '={{ $json.codigo }}' },
+  },
+});
+
+/**
+ * Nodo que guarda en Supabase con la función registrar_movimiento (migración 019): responde el estado real.
+ * fila: expresión con el movimiento. La secret key va en la credencial Header Auth "Supabase secret key"
  * (Name: apikey), nunca escrita en el nodo: así no queda en los logs de ejecución ni en exportaciones.
  */
-function nodoSupabase(id, position, jsonBody) {
+function nodoSupabase(id, position, fila) {
   return {
     id, name: 'Guardar en Supabase', type: 'n8n-nodes-base.httpRequest', typeVersion: 4.2,
     position,
     parameters: {
       method: 'POST',
-      url: `${SUPABASE_URL}/rest/v1/transacciones?on_conflict=origen_id`,
+      url: `${SUPABASE_URL}/rest/v1/rpc/registrar_movimiento`,
       authentication: 'genericCredentialType',
       genericAuthType: 'httpHeaderAuth',
       sendHeaders: true,
       headerParameters: {
         parameters: [
           { name: 'Content-Type', value: 'application/json' },
-          // ignore-duplicates: si ya se importó no hace nada
-          { name: 'Prefer', value: 'resolution=ignore-duplicates,return=minimal' },
         ],
       },
       sendBody: true,
       specifyBody: 'json',
-      jsonBody,
+      jsonBody: `={{ JSON.stringify({ p_fila: ${fila} }) }}`,
       options: {},
     },
     credentials: { httpHeaderAuth: CREDENCIALES.supabase },
@@ -89,7 +133,10 @@ function nodoSupabase(id, position, jsonBody) {
   };
 }
 
-const parser = logica('parser-falabella.js');
+const { parsearMonto, elegirMonto, ocultarDatos } = require('./comun.js');
+// Del código común, el lector de correos solo usa estas funciones
+const parser = soloEsto({ parsearMonto, elegirMonto, ocultarDatos }) + '\n' + sinComentarios(
+  sinExport(fs.readFileSync(path.join(__dirname, 'parser-falabella.js'), 'utf8')).replace(/\/\/ IMPORT-START[\s\S]*?\/\/ IMPORT-END\n?/, ''));
 
 const jsCode = `${parser}
 // ---------------- n8n ----------------
@@ -101,7 +148,7 @@ for (const item of $input.all()) {
     console.log('Correo ignorado (' + r.error + '):', c.subject);
     continue;
   }
-  salida.push({ json: { origen_id: 'gmail:' + c.id, origen: 'gmail', app_origen: 'gmail', ...r } });
+  salida.push({ json: { origen_id: 'gmail:' + c.id, origen: 'gmail', app_origen: 'gmail', usuario_id: 1, ...r } });   // el correo es solo del dueño
 }
 return salida;
 `;
@@ -136,15 +183,15 @@ const importarCompras = {
       position: [440, 0],
       parameters: { jsCode },
     },
-    nodoSupabase('a4', [660, 0], '={{ JSON.stringify($json) }}'),
+    nodoSupabase('a4', [660, 0], '$json'),
   ],
   connections: {
     'Cada 15 minutos': { main: [[{ node: 'Correos Falabella', type: 'main', index: 0 }]] },
     'Correos Falabella': { main: [[{ node: 'Extraer compra', type: 'main', index: 0 }]] },
     'Extraer compra': { main: [[{ node: 'Guardar en Supabase', type: 'main', index: 0 }]] },
   },
-  // Errores con datos (sirven para ajustar el parser); no llevan tokens: la key va en la credencial
-  settings: ajustes({ guardarErrores: true }),
+  // Sin datos de ejecuciones fallidas: llevarían los correos del banco. El fallo igual avisa por correo.
+  settings: ajustes({ guardarErrores: false }),
 };
 
 const keepAlive = {
@@ -205,6 +252,9 @@ const nodoGemini = (id, name, modelo, position, cuerpo, respaldo, timeout = 6000
   ...(respaldo ? { onError: 'continueErrorOutput' } : { retryOnFail: true, maxTries: 2, waitBetweenTries: 3000 }),
 });
 
+/** El último de una cadena de modelos: si también falla, su error sigue por la salida normal (no corta el flujo). */
+const nodoUltimoRecurso = ({ retryOnFail, maxTries, waitBetweenTries, ...nodo }) => ({ ...nodo, onError: 'continueRegularOutput' });
+
 const a = (node, index = 0) => ({ node, type: 'main', index });
 
 /**
@@ -230,8 +280,10 @@ const nodoIdentificar = (id, webhook, tipo, position) => ({
 // ---------------------------------------------------------------------------
 // Notificaciones de la app Android → (reglas o Gemini Flash Lite) → Supabase  (flujo principal)
 // ---------------------------------------------------------------------------
-const logicaIA = logica('ia-notificacion.js');
-const { MODELOS_CLASIFICAR } = require('./ia-notificacion.js');
+const logicaIA = sinComentarios(logica('ia-notificacion.js'));
+const ia = require('./ia-notificacion.js');
+const { MODELOS_CLASIFICAR, CATEGORIAS, detalleDe, limpiarComercio, construirFila, armarTransaccion, completarCategoria } = ia;
+const { BANCOS, nombreBanco } = require('./comun.js');
 
 const notificacionesIA = {
   name: 'Gastos - Notificaciones con IA',
@@ -265,6 +317,38 @@ return { json: { ...r, usuario_id: usuario } };
     siVerdadero('c8', '¿Entrada válida?', '$json.valida', [440, 0]),
     // Ahorro de cuota: lo que el lector entendió va directo a Supabase, sin gastar consultas de Gemini
     siVerdadero('c9', '¿Se entendió sin IA?', '$json.directo', [660, -100]),
+    // Se entendió la compra pero no qué vende el comercio: primero lo que la base ya sabe y, si no, la IA.
+    // Si algo de esto falla, la compra se guarda igual (la base le pone "Otros").
+    siVerdadero('c12', '¿Falta la categoría?', '$json.faltaCategoria === true', [880, -300]),
+    {
+      id: 'c13', name: 'Buscar categoría', type: 'n8n-nodes-base.httpRequest', typeVersion: 4.2, position: [1100, -400],
+      parameters: {
+        method: 'POST',
+        url: `${SUPABASE_URL}/rest/v1/rpc/categoria_conocida`,
+        authentication: 'genericCredentialType',
+        genericAuthType: 'httpHeaderAuth',
+        sendBody: true,
+        specifyBody: 'json',
+        jsonBody: '={{ JSON.stringify({ p_usuario: $json.usuario_id, p_comercio: $json.fila.comercio }) }}',
+        options: { timeout: 10000 },
+      },
+      credentials: { httpHeaderAuth: CREDENCIALES.supabase },
+      onError: 'continueRegularOutput',
+    },
+    siVerdadero('c14', '¿Comercio conocido?', '!!$json.categoria', [1320, -400]),
+    nodoGemini('c15', 'Preguntar categoría', MODELOS_CLASIFICAR[0], [1540, -300],
+      "$('Preparar consulta').item.json.consultaCategoria", true, 15000),
+    nodoUltimoRecurso(nodoGemini('c16', 'Preguntar categoría (respaldo)', MODELOS_CLASIFICAR[1], [1760, -200],
+      "$('Preparar consulta').item.json.consultaCategoria", false, 15000)),
+    {
+      id: 'c17', name: 'Completar categoría', type: 'n8n-nodes-base.code', typeVersion: 2, position: [1980, -400],
+      parameters: {
+        mode: 'runOnceForEachItem',
+        jsCode: `${soloEsto({ CATEGORIAS, detalleDe, completarCategoria })}
+return { json: completarCategoria($('Preparar consulta').item.json.fila, $json) };
+`,
+      },
+    },
     nodoGemini('c3', 'Analizar con Gemini', MODELOS_CLASIFICAR[0], [880, 0], '$json.consulta', true),
     nodoGemini('c10', 'Analizar (respaldo)', MODELOS_CLASIFICAR[1], [1100, 160],
       "$('Preparar consulta').item.json.consulta", false),
@@ -272,7 +356,7 @@ return { json: { ...r, usuario_id: usuario } };
       id: 'c4', name: 'Armar transacción', type: 'n8n-nodes-base.code', typeVersion: 2, position: [1320, 0],
       parameters: {
         mode: 'runOnceForEachItem',
-        jsCode: `${logicaIA}
+        jsCode: `${soloEsto({ CATEGORIAS, BANCOS, nombreBanco, limpiarComercio, ocultarDatos, construirFila, detalleDe, armarTransaccion })}
 const r = armarTransaccion($('Preparar consulta').item.json.notificacion, $json);
 if (r.fila) r.fila.usuario_id = $('Preparar consulta').item.json.usuario_id;
 return { json: r };
@@ -280,33 +364,29 @@ return { json: r };
       },
     },
     siVerdadero('c5', '¿Es compra?', '$json.guardar', [1540, 0]),
-    nodoSupabase('c6', [1760, -100], '={{ JSON.stringify($json.fila) }}'),
-    {
-      id: 'c7', name: 'Responder a la app', type: 'n8n-nodes-base.respondToWebhook', typeVersion: 1.1, position: [1980, 0],
-      parameters: {
-        respondWith: 'json',
-        responseBody: "={{ JSON.stringify("
-          + "$('Armar transacción').isExecuted"
-          + " ? { ok: true, guardada: $('Armar transacción').item.json.guardar, detalle: $('Armar transacción').item.json.detalle, movimiento: " + movimientoParaApp('Armar transacción') + " }"
-          + " : $('Preparar consulta').item.json.directo"
-          + " ? { ok: true, guardada: true, detalle: $('Preparar consulta').item.json.detalle, movimiento: " + movimientoParaApp('Preparar consulta') + " }"
-          + " : { ok: false, guardada: false, detalle: $('Preparar consulta').item.json.detalle }) }}",
-        // 429 si se pasó el límite: la app reintenta más tarde (con 200 marcaría la captura como descartada)
-        options: { responseCode: "={{ $('Preparar consulta').item.json.codigo || 200 }}" },
-      },
-    },
+    nodoSupabase('c6', [1760, -100], '$json.fila'),
+    nodoRespuesta('c18', [1980, 0], "$('Armar transacción').isExecuted ? $('Armar transacción').item.json"
+      + " : $('Completar categoría').isExecuted ? $('Completar categoría').item.json : $('Preparar consulta').item.json", 'Preparar consulta'),
+    nodoResponder('c7', [2200, 0]),
   ],
   connections: {
     'Recibir notificación': { main: [[a('Identificar usuario')]] },
     'Identificar usuario': { main: [[a('Preparar consulta')]] },
     'Preparar consulta': { main: [[a('¿Entrada válida?')]] },
-    '¿Entrada válida?': { main: [[a('¿Se entendió sin IA?')], [a('Responder a la app')]] },
-    '¿Se entendió sin IA?': { main: [[a('Guardar en Supabase')], [a('Analizar con Gemini')]] },
+    '¿Entrada válida?': { main: [[a('¿Se entendió sin IA?')], [a('Preparar respuesta')]] },
+    '¿Se entendió sin IA?': { main: [[a('¿Falta la categoría?')], [a('Analizar con Gemini')]] },
+    '¿Falta la categoría?': { main: [[a('Buscar categoría')], [a('Guardar en Supabase')]] },
+    'Buscar categoría': { main: [[a('¿Comercio conocido?')]] },
+    '¿Comercio conocido?': { main: [[a('Completar categoría')], [a('Preguntar categoría')]] },
+    'Preguntar categoría': { main: [[a('Completar categoría')], [a('Preguntar categoría (respaldo)')]] },
+    'Preguntar categoría (respaldo)': { main: [[a('Completar categoría')]] },
+    'Completar categoría': { main: [[a('Guardar en Supabase')]] },
     'Analizar con Gemini': { main: [[a('Armar transacción')], [a('Analizar (respaldo)')]] },
     'Analizar (respaldo)': { main: [[a('Armar transacción')]] },
     'Armar transacción': { main: [[a('¿Es compra?')]] },
-    '¿Es compra?': { main: [[a('Guardar en Supabase')], [a('Responder a la app')]] },
-    'Guardar en Supabase': { main: [[a('Responder a la app')]] },
+    '¿Es compra?': { main: [[a('Guardar en Supabase')], [a('Preparar respuesta')]] },
+    'Guardar en Supabase': { main: [[a('Preparar respuesta')]] },
+    'Preparar respuesta': { main: [[a('Responder a la app')]] },
   },
   settings: ajustes({ guardarErrores: false }),
 };
@@ -372,7 +452,7 @@ return { json: { ...validarPregunta($('Recibir pregunta').item.json.body), usuar
       id: 'd4', name: 'Leer movimientos', type: 'n8n-nodes-base.httpRequest', typeVersion: 4.2, position: [770, -100],
       parameters: {
         // Desde hace 90 días o desde la fecha del saldo base, lo que sea más antiguo (para calcular el saldo completo)
-        url: `=${SUPABASE_URL}/rest/v1/transacciones?select=fecha,tipo,monto,moneda,comercio,categoria`
+        url: `=${SUPABASE_URL}/rest/v1/transacciones?select=id,fecha,tipo,monto,moneda,comercio,categoria,reembolso_de`
           + "&usuario_id=eq.{{ Number($('Validar pregunta').item.json.usuario_id) }}"   // solo los movimientos de quien pregunta
           + "&fecha=gte.{{ encodeURIComponent([$('Validar pregunta').item.json.desde, $json.desde ? new Date($json.desde).toISOString() : null].filter(Boolean).sort()[0]) }}"
           + `&order=fecha.desc&limit=${MAX_FILAS_CHAT}`,
@@ -457,22 +537,17 @@ return { json: r };
       },
     },
     siVerdadero('e3', '¿Guardar?', '$json.guardar', [440, 0]),
-    nodoSupabase('e4', [660, -100], '={{ JSON.stringify($json.fila) }}'),
-    {
-      id: 'e5', name: 'Responder a la app', type: 'n8n-nodes-base.respondToWebhook', typeVersion: 1.1, position: [880, 0],
-      parameters: {
-        respondWith: 'json',
-        responseBody: "={{ JSON.stringify({ ok: true, guardada: $('Leer comprobante').item.json.guardar, detalle: $('Leer comprobante').item.json.detalle, movimiento: " + movimientoParaApp('Leer comprobante') + " }) }}",
-        options: { responseCode: "={{ $('Leer comprobante').item.json.codigo || 200 }}" },
-      },
-    },
+    nodoSupabase('e4', [660, -100], '$json.fila'),
+    nodoRespuesta('e6', [880, 0], "$('Leer comprobante').item.json", 'Leer comprobante'),
+    nodoResponder('e5', [1100, 0]),
   ],
   connections: {
     'Recibir comprobante': { main: [[a('Identificar usuario')]] },
     'Identificar usuario': { main: [[a('Leer comprobante')]] },
     'Leer comprobante': { main: [[a('¿Guardar?')]] },
-    '¿Guardar?': { main: [[a('Guardar en Supabase')], [a('Responder a la app')]] },
-    'Guardar en Supabase': { main: [[a('Responder a la app')]] },
+    '¿Guardar?': { main: [[a('Guardar en Supabase')], [a('Preparar respuesta')]] },
+    'Guardar en Supabase': { main: [[a('Preparar respuesta')]] },
+    'Preparar respuesta': { main: [[a('Responder a la app')]] },
   },
   settings: ajustes({ guardarErrores: false }),
 };
@@ -526,7 +601,7 @@ const exportarMes = {
     {
       id: 'f3', name: 'Leer movimientos del mes', type: 'n8n-nodes-base.httpRequest', typeVersion: 4.2, position: [440, 0],
       parameters: {
-        url: `=${SUPABASE_URL}/rest/v1/transacciones?select=id,fecha,tipo,monto,moneda,comercio,categoria,categoria_manual,tarjeta,origen,app_origen`
+        url: `=${SUPABASE_URL}/rest/v1/transacciones?select=id,fecha,tipo,monto,moneda,comercio,categoria,categoria_manual,tarjeta,origen,app_origen,reembolso_de`
           + '&usuario_id=eq.1'   // la exportación a tu Drive es solo de tus movimientos
           + '&fecha=gte.{{ encodeURIComponent($json.desde) }}&fecha=lt.{{ encodeURIComponent($json.hasta) }}&order=fecha.asc&limit=10000',
         authentication: 'genericCredentialType',
@@ -586,6 +661,9 @@ for (const [archivo, wf] of [
   ['comprobantes.json', comprobantes],
   ['exportar-mes.json', exportarMes],
 ]) {
+  for (const n of wf.nodes) {
+    if (n.parameters.jsCode) n.parameters.jsCode = soloUsado(sinComentarios(n.parameters.jsCode)).replace(/\n{3,}/g, '\n\n').trimStart();
+  }
   fs.writeFileSync(path.join(__dirname, archivo), JSON.stringify(wf, null, 2) + '\n');
   console.log('Generado n8n/' + archivo);
 }

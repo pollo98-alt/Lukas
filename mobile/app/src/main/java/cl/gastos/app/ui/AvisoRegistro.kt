@@ -72,6 +72,8 @@ private fun TarjetaRegistro(r: Avisos.Registro, cerrar: () -> Unit) {
         "ingreso" -> "Ingreso registrado" to colorIngreso
         "transferencia" -> "Transferencia registrada" to colorTransferencias
         "pago_tarjeta" -> "Pago de tarjeta registrado" to colorTransferencias
+        "traspaso" -> "Traspaso entre tus cuentas" to colorTransferencias
+        "reembolso" -> "Devolución registrada" to colorIngreso
         else -> "Compra registrada" to cs.primary
     }
     val circulo = remember { Animatable(0f) }

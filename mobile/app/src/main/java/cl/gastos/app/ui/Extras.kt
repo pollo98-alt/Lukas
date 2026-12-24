@@ -94,7 +94,7 @@ fun DialogoMovimiento(
                 OutlinedTextField(
                     value = monto, onValueChange = { monto = soloDigitos(it) }, singleLine = true,
                     label = { Text("Monto") }, prefix = { Text("$") },
-                    supportingText = { if (valor > 0) Text(clp(valor.toDouble())) },
+                    supportingText = { if (valor > 0) Text(clpReal(valor.toDouble())) },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -146,7 +146,7 @@ fun SeccionMetas(metas: List<Meta>, nueva: () -> Unit, aportar: (Meta) -> Unit) 
         if (metas.isEmpty()) {
             Tarjeta {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("🎯", fontSize = 26.sp)
+                    BurbujaEmoji("🎯", MaterialTheme.colorScheme.primary, 44)
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
                         Text("¿Para qué quieres ahorrar?", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
@@ -167,9 +167,9 @@ private fun TarjetaMeta(m: Meta, indice: Int, aportar: () -> Unit) {
     val avance by animateFloatAsState(m.progreso, tween(700, easing = Suave), label = "meta")
     val lograda = m.falta == 0L
     val color = if (lograda) colorIngreso else MaterialTheme.colorScheme.primary
-    Card(onClick = aportar, interactionSource = fuente, shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        modifier = Modifier.fillMaxWidth().then(rebote)) {
+    Card(onClick = aportar, interactionSource = fuente, shape = Forma.tarjeta,
+        colors = coloresTarjeta(),
+        modifier = Modifier.fillMaxWidth().then(rebote).profundidad()) {
         Column(Modifier.padding(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(if (lograda) "🏆" else "🎯", fontSize = 22.sp)
@@ -179,10 +179,7 @@ private fun TarjetaMeta(m: Meta, indice: Int, aportar: () -> Unit) {
                 Text("${Math.round(m.progreso * 100)}%", fontWeight = FontWeight.Bold, color = color)
             }
             Spacer(Modifier.height(8.dp))
-            Box(Modifier.fillMaxWidth().height(10.dp).clip(RoundedCornerShape(5.dp)).background(MaterialTheme.colorScheme.surfaceVariant)) {
-                Box(Modifier.fillMaxWidth((avance * entrada).coerceAtLeast(0.001f)).fillMaxHeight()
-                    .clip(RoundedCornerShape(5.dp)).background(color))
-            }
+            BarraAvance(avance * entrada, color, 10.dp)
             Spacer(Modifier.height(6.dp))
             Text(
                 if (lograda) "¡Lo lograste! Juntaste ${clp(m.ahorrado.toDouble())}."
@@ -220,7 +217,7 @@ fun DialogoNuevaMeta(onCerrar: () -> Unit, onGuardar: (nombre: String, objetivo:
                     FilterChip(selected = meses == null, onClick = { meses = null }, label = { Text("Sin fecha") })
                 }
                 meses?.let { n ->
-                    if (valor > 0) Text("Tendrías que apartar ${clp(((valor + n - 1) / n).toDouble())} al mes.",
+                    if (valor > 0) Text("Tendrías que apartar ${clpReal(((valor + n - 1) / n).toDouble())} al mes.",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
@@ -292,7 +289,7 @@ fun SeccionCobros(cobros: List<CobroFijo>) {
             (if (todos) ordenados else ordenados.take(3)).forEachIndexed { i, c ->
                 if (i > 0) HorizontalDivider(Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    BurbujaEmoji(emojiCategoria(c.categoria), colorCategoria(c.categoria), 36, intensidad = 0.28f)
+                    BurbujaEmoji(emojiCategoria(c.categoria), colorCategoria(c.categoria), 36)
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
                         Text(c.nombre, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -319,11 +316,14 @@ fun SeccionCobros(cobros: List<CobroFijo>) {
 fun csvDeMovimientos(transacciones: List<Transaccion>): String {
     val zona = ZoneId.systemDefault()
     val fmt = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
-    fun campo(s: String?) = "\"" + (s ?: "").replace("\"", "\"\"").replace(Regex("[\\r\\n]+"), " ") + "\""
+    // Un texto que empieza con = + - @ Excel lo ejecuta como fórmula: con un ' adelante lo muestra como texto
+    fun campo(s: String?) = "\"" + (s ?: "").replace(Regex("[\\r\\n\\t]+"), " ").trim()
+        .let { if (it.isNotEmpty() && it[0] in "=+-@") "'$it" else it }.replace("\"", "\"\"") + "\""
     val filas = transacciones.sortedBy { it.fecha }.map { t ->
         val fecha = runCatching { OffsetDateTime.parse(t.fecha).atZoneSameInstant(zona).format(fmt) }.getOrDefault(t.fecha)
-        listOf(campo(fecha), campo(when { t.esIngreso -> "Ingreso"; t.esPagoTarjeta -> "Pago de tarjeta"; else -> "Gasto" }),
-            (if (t.esIngreso) "" else "-") + Math.round(t.monto), campo(t.moneda), campo(t.nombreVisible),
+        listOf(campo(fecha), campo(when { t.esIngreso -> "Ingreso"; t.esPagoTarjeta -> "Pago de tarjeta"; t.esTraspaso -> "Traspaso propio"
+            t.esReembolso -> "Devolución"; else -> "Gasto" }),
+            (if (t.esIngreso || t.esTraspaso || t.esReembolso) "" else "-") + Math.round(t.monto), campo(t.moneda), campo(t.nombreVisible),
             campo(t.categoria), campo(if (t.esManual) "Manual" else "Automático")).joinToString(";")
     }
     return "﻿" + (listOf("Fecha;Tipo;Monto;Moneda;Comercio;Categoría;Origen") + filas).joinToString("\r\n")
@@ -341,6 +341,6 @@ fun BotonExportarCsv(transacciones: List<Transaccion>, mes: YearMonth, avisar: (
         avisar(if (ok) "Listo: ${transacciones.size} movimientos exportados" else "No se pudo guardar el archivo")
     }
     TextButton(onClick = { lanzador.launch("lukas-$mes.csv") }, enabled = transacciones.isNotEmpty()) {
-        Text("⬇ Exportar ${nombreMes(mes).lowercase(esCL)} a Excel")
+        Text("Exportar a Excel")
     }
 }

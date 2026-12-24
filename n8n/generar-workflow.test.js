@@ -134,7 +134,8 @@ test('webhook de notificaciones: limita las peticiones y responde 429', () => {
   const limitado = ejecutarCode(WF.notificaciones, 'Preparar consulta', 2, body, estado);
   assert.deepEqual([limitado.valida, limitado.codigo], [false, 429]);
   assert.equal(ejecutarCode(WF.notificaciones, 'Preparar consulta', 1, body, estado).valida, true);
-  assert.match(nodo(WF.notificaciones, 'Responder a la app').parameters.options.responseCode, /codigo \|\| 200/);
+  const rechazo = responder(WF.notificaciones, { 'Preparar consulta': limitado });
+  assert.deepEqual([rechazo.codigo, rechazo.respuesta.guardada], [429, false]);
   // Una app no permitida se rechaza dentro del workflow
   const ajena = ejecutarCode(WF.notificaciones, 'Preparar consulta', 1, { ...body, paquete: 'com.evil.falabella' }, {});
   assert.equal(ajena.valida, false);
@@ -174,34 +175,76 @@ test('si la compra pasa por Gemini, "Armar transacción" la guarda a nombre del 
   assert.equal(r.fila.usuario_id, 2);
 });
 
+/** Ejecuta "Preparar respuesta" con las salidas simuladas de los nodos anteriores. guardado: respuesta de Supabase. */
+function responder(wf, nodos, guardado) {
+  const todos = guardado ? { ...nodos, 'Guardar en Supabase': guardado } : nodos;
+  const fn = new Function('$json', '$', nodo(wf, 'Preparar respuesta').parameters.jsCode);
+  return fn(guardado || {}, (n) => ({ isExecuted: n in todos, item: { json: todos[n] || {} } })).json;
+}
+
 test('la respuesta a la app trae el movimiento completo (monto y nombre entero del comercio) para el aviso', () => {
-  const fs = require('node:fs');
-  const path = require('node:path');
-  const leer = (f) => JSON.parse(fs.readFileSync(path.join(__dirname, f), 'utf8'));
-  // Evalúa la expresión "={{ ... }}" como lo haría n8n, con salidas de nodos simuladas
-  const evaluar = (body, nodos) => {
-    const $ = (n) => ({ isExecuted: n in nodos, item: { json: nodos[n] || {} } });
-    return JSON.parse(new Function('$', `return ${body.replace(/^=\{\{\s*/, '').replace(/\s*\}\}$/, '')};`)($));
-  };
   const fila = { tipo: 'gasto', monto: 64570, moneda: 'CLP', comercio: 'RESTAURANTE EJEMPLO SANTIAGO CHL',
     categoria: 'Comida y delivery', tarjeta: '1111', banco: 'Banco Falabella', descripcion_original: 'texto del banco' };
-  const notif = leer('notificaciones-ia.json').nodes.find((n) => n.name === 'Responder a la app').parameters.responseBody;
-
-  const conIA = evaluar(notif, { 'Armar transacción': { guardar: true, detalle: 'x', fila }, 'Preparar consulta': {} });
-  assert.deepStrictEqual(conIA.movimiento, { tipo: 'gasto', monto: 64570, moneda: 'CLP',
+  const guardado = { estado: 'guardado', id: 9, tipo: 'gasto', categoria: 'Comida y delivery' };
+  const wf = WF.notificaciones;
+  const conIA = responder(wf, { 'Armar transacción': { guardar: true, detalle: 'x', fila }, 'Preparar consulta': {} }, guardado);
+  assert.equal(conIA.codigo, 200);
+  assert.deepStrictEqual(conIA.respuesta.movimiento, { tipo: 'gasto', monto: 64570, moneda: 'CLP',
     comercio: 'RESTAURANTE EJEMPLO SANTIAGO CHL', categoria: 'Comida y delivery', tarjeta: '1111', banco: 'Banco Falabella' });
-  assert.ok(!('descripcion_original' in conIA.movimiento), 'el texto original del banco no vuelve a la app');
+  const sinIA = responder(wf, { 'Preparar consulta': { directo: true, detalle: 'x', fila } }, guardado).respuesta;
+  assert.deepStrictEqual([sinIA.guardada, sinIA.id, sinIA.estado], [true, 9, 'guardado']);
+  const unida = responder(wf, { 'Preparar consulta': { directo: true, detalle: 'x', fila } }, { estado: 'unido', id: 3, comercio: 'RESTAURANTE EJEMPLO' }).respuesta;
+  assert.deepStrictEqual([unida.guardada, unida.movimiento], [false, null]);
+  const descartada = responder(wf, { 'Armar transacción': { guardar: false, detalle: 'Publicidad' }, 'Preparar consulta': {} }).respuesta;
+  assert.deepStrictEqual([descartada.movimiento, descartada.detalle], [null, 'Publicidad']);
+  const invalida = responder(wf, { 'Preparar consulta': { valida: false, detalle: 'App no permitida' } }).respuesta;
+  assert.deepStrictEqual([invalida.ok, invalida.guardada], [false, false]);
+  const comp = (r, g) => responder(WF.comprobantes, { 'Leer comprobante': r }, g).respuesta;
+  assert.strictEqual(comp({ guardar: true, detalle: 'x', fila }, guardado).movimiento.monto, 64570);
+  assert.strictEqual(comp({ guardar: false, detalle: 'no' }).movimiento, null);
+});
 
-  const sinIA = evaluar(notif, { 'Preparar consulta': { directo: true, detalle: 'x', fila } });
-  assert.strictEqual(sinIA.movimiento.comercio, 'RESTAURANTE EJEMPLO SANTIAGO CHL');
-  assert.strictEqual(sinIA.guardada, true);
+test('categoría desconocida: base de datos → IA → respaldo, y siempre termina guardando la compra', () => {
+  const wf = WF.notificaciones;
+  const salidas = (n) => wf.connections[n].main.map((s) => s.map((c) => c.node));
+  assert.deepEqual(salidas('¿Falta la categoría?'), [['Buscar categoría'], ['Guardar en Supabase']]);
+  assert.deepEqual(salidas('¿Comercio conocido?'), [['Completar categoría'], ['Preguntar categoría']]);
+  assert.deepEqual(salidas('Preguntar categoría'), [['Completar categoría'], ['Preguntar categoría (respaldo)']]);
+  assert.deepEqual(salidas('Completar categoría'), [['Guardar en Supabase']]);
+  assert.equal(nodo(wf, 'Buscar categoría').onError, 'continueRegularOutput');
+  assert.equal(nodo(wf, 'Preguntar categoría (respaldo)').onError, 'continueRegularOutput');
+  // Todas las conexiones apuntan a nodos que existen
+  for (const c of Object.values(wf.connections)) for (const s of c.main) for (const d of s) assert.ok(nodo(wf, d.node), d.node);
+  // El nodo Code funciona con el error de Gemini y conserva al dueño de la compra
+  const fila = { tipo: 'gasto', monto: 100, comercio: 'X', categoria: null, usuario_id: 4 };
+  const fn = new Function('$json', '$', nodo(wf, 'Completar categoría').parameters.jsCode);
+  const r = fn({ error: { message: '429' } }, () => ({ item: { json: { fila } } })).json;
+  assert.deepEqual([r.fila.usuario_id, r.fila.categoria, r.guardar], [4, null, true]);
+});
 
-  const descartada = evaluar(notif, { 'Armar transacción': { guardar: false, detalle: 'Publicidad' }, 'Preparar consulta': {} });
-  assert.strictEqual(descartada.movimiento, null);
-  const invalida = evaluar(notif, { 'Preparar consulta': { directo: false, detalle: 'App no permitida' } });
-  assert.strictEqual(invalida.guardada, false);
+test('los nodos Code solo llevan la lógica que usan', () => {
+  // Leer la pregunta no necesita el prompt de armar la respuesta, y viceversa
+  const validar = nodo(WF.asistente, 'Validar pregunta').parameters.jsCode;
+  const extraer = nodo(WF.asistente, 'Extraer respuesta').parameters.jsCode;
+  assert.match(extraer, /function extraerRespuesta/);
+  assert.doesNotMatch(extraer, /function validarPregunta|function prepararChat/);
+  assert.doesNotMatch(validar, /function extraerRespuesta/);
+});
 
-  const comp = leer('comprobantes.json').nodes.find((n) => n.name === 'Responder a la app').parameters.responseBody;
-  assert.strictEqual(evaluar(comp, { 'Leer comprobante': { guardar: true, detalle: 'x', fila } }).movimiento.monto, 64570);
-  assert.strictEqual(evaluar(comp, { 'Leer comprobante': { guardar: false, detalle: 'no' } }).movimiento, null);
+test('ningún nodo Code llama a una función propia que no lleva dentro', () => {
+  const propias = new Set();
+  for (const f of fs.readdirSync(__dirname).filter((x) => /\.js$/.test(x) && !/test|generar/.test(x))) {
+    for (const m of fs.readFileSync(path.join(__dirname, f), 'utf8').matchAll(/^(?:async function|function|const|let) ([\w$]+)/gm)) propias.add(m[1]);
+  }
+  assert.ok(propias.size > 30);
+  for (const [w, wf] of Object.entries(WF)) for (const n of wf.nodes) {
+    const c = n.parameters.jsCode;
+    if (!c) continue;
+    new Function('$json', '$', '$input', '$getWorkflowStaticData', `return async () => {${c}\n}`);   // sintaxis válida
+    for (const p of propias) {
+      if (new RegExp(`(?<![\\w$.'"\`])${p.replace(/\$/g, '\\$')}\\(`).test(c)) {
+        assert.match(c, new RegExp(`(?:function|const|let) ${p.replace(/\$/g, '\\$')}\\b|\\(.*\\b${p}\\b.*\\) =>|[{,] ?${p}\\b`), `${w}/${n.name} usa ${p}`);
+      }
+    }
+  }
 });
