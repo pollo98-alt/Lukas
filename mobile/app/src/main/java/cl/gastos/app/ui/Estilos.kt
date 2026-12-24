@@ -36,13 +36,13 @@ fun faltaAncho(): Boolean = LocalConfiguration.current.screenWidthDp.let { falta
 
 /** Colores de la tarjeta principal. EstilosTest comprueba que el texto blanco se lea sobre todos ellos. */
 object Marca {
-    val degradado = listOf(Color(0xFF7C3AED), Color(0xFF4F46E5), Color(0xFF0C6B85))
+    val degradado = listOf(Color(0xFF1E65BA), Color(0xFF1C5CAB), Color(0xFF0C6B85))
     val luz1 = Color.White.copy(alpha = 0.06f)
     val luz2 = Color.White.copy(alpha = 0.04f)
     /** Degradado suave de las tarjetas: les da volumen frente al fondo. */
-    val tarjetaClara = listOf(Color(0xFFFFFFFF), Color(0xFFF8F6FF))
-    val tarjetaOscura = listOf(Color(0xFF2B2850), Color(0xFF1F2A3D))
-    val sombra = Color(0xFF6D4CFF)
+    val tarjetaClara = listOf(Color(0xFFFFFFFF), Color(0xFFF5F9FF))
+    val tarjetaOscura = listOf(Color(0xFF1E3050), Color(0xFF1B2A3C))
+    val sombra = Color(0xFF2A78D6)
     /** Turquesa: segundo color, solo para lo importante (hoy y el saldo). */
     val turquesa = Color(0xFF5EEAD4)
     fun tintaSaldo(oscuro: Boolean) = if (oscuro) turquesa else Color(0xFF0F766E)

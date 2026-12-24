@@ -38,13 +38,13 @@ private val SIGNO_MONTO = Regex("""([+\-−(])\s?\$""")
 // ---------------------------------------------------------------- colores de marca
 
 val EsquemaClaro = lightColorScheme(
-    primary = Color(0xFF4F46E5), onPrimary = Color.White,
-    primaryContainer = Color(0xFFE2E0FF), onPrimaryContainer = Color(0xFF1E1666),
+    primary = Color(0xFF1C5CAB), onPrimary = Color.White,
+    primaryContainer = Color(0xFFD6E6FF), onPrimaryContainer = Color(0xFF0A2A55),
     secondary = Color(0xFF0F7A55), onSecondary = Color.White,
-    secondaryContainer = Color(0xFFE2E0FF), onSecondaryContainer = Color(0xFF1E1666),
+    secondaryContainer = Color(0xFFD6E6FF), onSecondaryContainer = Color(0xFF0A2A55),
     tertiary = Color(0xFFB4501F), onTertiary = Color.White,
     tertiaryContainer = Color(0xFFFDE4D7), onTertiaryContainer = Color(0xFF3D1605),
-    background = Color(0xFFF3F1FC), onBackground = Color(0xFF0B0B0B),
+    background = Color(0xFFF0F5FC), onBackground = Color(0xFF0B0B0B),
     surface = Color(0xFFFFFFFF), onSurface = Color(0xFF0B0B0B),
     // Diálogos y menús: sin esto Material los pinta lila, que no es un color de Lukas
     surfaceContainerLowest = Color.White, surfaceContainerLow = Color(0xFFFCFCFB), surfaceContainer = Color(0xFFF8F8F6),
@@ -55,14 +55,14 @@ val EsquemaClaro = lightColorScheme(
 )
 
 val EsquemaOscuro = darkColorScheme(
-    primary = Color(0xFFB4B0FF), onPrimary = Color(0xFF1E1666),
-    primaryContainer = Color(0xFF3F36B0), onPrimaryContainer = Color(0xFFE2E0FF),
+    primary = Color(0xFFA8C8FF), onPrimary = Color(0xFF0A2A55),
+    primaryContainer = Color(0xFF1F4C87), onPrimaryContainer = Color(0xFFD6E6FF),
     secondary = Color(0xFF5FD3A6), onSecondary = Color(0xFF05301F),
-    secondaryContainer = Color(0xFF3F36B0), onSecondaryContainer = Color(0xFFE2E0FF),
+    secondaryContainer = Color(0xFF1F4C87), onSecondaryContainer = Color(0xFFD6E6FF),
     tertiary = Color(0xFFF2A377), onTertiary = Color(0xFF3D1605),
     tertiaryContainer = Color(0xFF7A3413), onTertiaryContainer = Color(0xFFFDE4D7),
-    background = Color(0xFF12111A), onBackground = Color(0xFFF0EFEC),
-    surface = Color(0xFF1C1B26), onSurface = Color(0xFFF0EFEC),
+    background = Color(0xFF0F131A), onBackground = Color(0xFFF0EFEC),
+    surface = Color(0xFF181D26), onSurface = Color(0xFFF0EFEC),
     surfaceContainerLowest = Color(0xFF0E0E0D), surfaceContainerLow = Color(0xFF1A1A19), surfaceContainer = Color(0xFF1F1F1E),
     surfaceContainerHigh = Color(0xFF242423), surfaceContainerHighest = Color(0xFF2F2F2D),
     surfaceVariant = Color(0xFF2A2A28), onSurfaceVariant = Color(0xFFC3C2B7),

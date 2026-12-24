@@ -65,7 +65,7 @@ fun Tarjeta(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -
     ) { Column(Modifier.padding(Espacio.l), content = content) }
 }
 
-/** Sombra violeta, degradado suave y borde fino: las tarjetas se despegan del fondo (sobre todo en modo oscuro). */
+/** Sombra azul, degradado suave y borde fino: las tarjetas se despegan del fondo (sobre todo en modo oscuro). */
 @Composable
 fun Modifier.profundidad(): Modifier {
     val degradado = if (isSystemInDarkTheme()) Marca.tarjetaOscura else Marca.tarjetaClara

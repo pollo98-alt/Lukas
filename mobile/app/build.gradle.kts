@@ -24,8 +24,8 @@ android {
         applicationId = "cl.gastos.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 33
-        versionName = "0.9.21"
+        versionCode = 34
+        versionName = "0.9.22"
         buildConfigField("String", "API_URL", "\"${props.getProperty("API_URL", "http://10.0.2.2:8080/")}\"")
         buildConfigField("String", "N8N_WEBHOOK_URL", "\"${props.getProperty("N8N_WEBHOOK_URL", "")}\"")
         // Opcional: URL del asistente IA (si se deja vacía se usa .../webhook/gastos-chat)
