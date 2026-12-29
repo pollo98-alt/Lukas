@@ -401,7 +401,7 @@ const nodosChat = MODELOS_CHAT.map((modelo, i) => {
   const ultimo = i === MODELOS_CHAT.length - 1;
   const nodo = nodoGemini(`d6${i}`, NOMBRES_CHAT[i], modelo, [1100 + i * 220, -100 + i * 120],
     "$('Preparar consulta').item.json.consulta", !ultimo, 30000);
-  // El último: si también falla, su error llega a "Extraer respuesta" para avisar "límite diario"
+  // El último: si también falla, su error llega a "Extraer respuesta" para avisar que se llegó al límite
   if (ultimo) { delete nodo.retryOnFail; delete nodo.maxTries; delete nodo.waitBetweenTries; nodo.onError = 'continueRegularOutput'; }
   return nodo;
 });

@@ -71,7 +71,18 @@ test('cadena de modelos del asistente y aviso claro al agotar el cupo', () => {
   assert.deepEqual(MODELOS_CHAT, ['gemini-3-flash-preview', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite']);
   const r = extraerRespuesta({ error: { message: '429 - Resource has been exhausted (e.g. check quota).', httpCode: '429' } });
   assert.equal(r.ok, false);
-  assert.match(r.respuesta, /límite diario/);
+  assert.match(r.respuesta, /muchas consultas.*en un rato/);
+  // Tope de gasto mensual del proyecto: Google lo avisa con 429 o con 403
+  for (const error of [
+    { message: '429 - Your project has exceeded its monthly spending cap.', httpCode: '429' },
+    { message: '403 - PERMISSION_DENIED: Spend cap breached for project', httpCode: '403' },
+  ]) {
+    const t = extraerRespuesta({ error });
+    assert.equal(t.ok, false);
+    assert.match(t.respuesta, /límite de uso de este mes/);
+    assert.doesNotMatch(t.respuesta, /mañana|gratuito/);
+  }
+  assert.match(extraerRespuesta({ error: { message: '403 - API key not valid', httpCode: '403' } }).respuesta, /no está disponible/);
   assert.match(extraerRespuesta({ error: { message: 'ECONNRESET' } }).respuesta, /no está disponible/);
 });
 

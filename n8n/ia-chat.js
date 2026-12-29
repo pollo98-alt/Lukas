@@ -187,9 +187,13 @@ function prepararChat(entrada, filas, hoy = new Date(), base = null, completo = 
 /** Nodo "Extraer respuesta". */
 function extraerRespuesta(respuesta) {
   if (!respuesta || respuesta.error) {
-    // Todos los modelos de la cadena fallaron: si es por cupo, decirlo claro
-    if (/429|RESOURCE_EXHAUSTED|quota|rate limit/i.test(JSON.stringify(respuesta && respuesta.error))) {
-      return { ok: false, respuesta: 'Llegaste al límite diario gratuito del asistente. Vuelve mañana (se reinicia cerca de las 5 AM). Tus compras se siguen registrando igual.' };
+    // Todos los modelos de la cadena fallaron: si es por el tope de gasto o por cupo, decirlo claro
+    const error = JSON.stringify(respuesta && respuesta.error);
+    if (/spend(ing)?[\s_-]*(cap|limit)/i.test(error)) {
+      return { ok: false, respuesta: 'El asistente llegó a su límite de uso de este mes. Volverá a responder el mes que viene, o antes si se amplía el límite. Los avisos claros de tu banco se siguen registrando.' };
+    }
+    if (/429|RESOURCE_EXHAUSTED|quota|rate limit/i.test(error)) {
+      return { ok: false, respuesta: 'El asistente recibió muchas consultas. Intenta de nuevo en un rato.' };
     }
     return { ok: false, respuesta: 'La IA no está disponible en este momento. Intenta de nuevo en un rato.' };
   }

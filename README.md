@@ -12,10 +12,10 @@
 
 ## Qué hace
 - **Registro automático** de compras, transferencias recibidas y pagos de tarjeta desde las notificaciones del banco. Si no hay internet, quedan en una cola y se envían después.
-- **Clasificación con IA** (Gemini) en categorías. Las notificaciones claras se resuelven con reglas, sin gastar cuota de IA.
+- **Clasificación con IA** en categorías, con la **API de Gemini** de Google. Las notificaciones claras se resuelven con reglas, sin gastar cuota de IA.
 - **Aprende de ti:** si corriges dos veces la categoría de un comercio, la aplica sola desde entonces y arregla las compras anteriores.
 - **Consejos y proyección:** avisa de gastos hormiga, categorías que suben, suscripciones y presupuestos por superar.
-- **Asistente** al que le preguntas por tus gastos en lenguaje normal.
+- **Asistente** al que le preguntas por tus gastos en lenguaje normal, también con la API de Gemini.
 - **Comprobantes de transferencia:** compartes la imagen y el texto se lee en el propio teléfono (OCR).
 - **Varias personas**, cada una ve solo sus datos.
 - **Se actualiza sola**, comprobando la huella SHA-256 de cada versión antes de instalar.
@@ -25,7 +25,7 @@
 flowchart LR
   B[Notificación del banco] --> A[App Android<br/>cola local]
   A -- token por usuario --> N[n8n<br/>validación y límites]
-  N -- solo lo dudoso --> G[Gemini]
+  N -- solo lo dudoso --> G[API de Gemini]
   N --> S[(Supabase<br/>PostgreSQL)]
   S --> J[API Spring Boot<br/>análisis y consejos]
   J -- API key por usuario --> A
@@ -35,8 +35,21 @@ flowchart LR
 |---|---|---|
 | App | Kotlin, Jetpack Compose, WorkManager, ML Kit, Android Keystore | [`mobile/`](mobile) |
 | API | Java 21, Spring Boot 3.5, JDBC, Docker | [`backend/`](backend) |
-| Automatización e IA | n8n, JavaScript, Gemini | [`n8n/`](n8n) |
+| Automatización e IA | n8n, JavaScript, API de Gemini | [`n8n/`](n8n) |
 | Base de datos | PostgreSQL (Supabase), funciones y triggers SQL | [`database/`](database) |
+
+## Uso de la API de Gemini
+La app no llama a Gemini directamente: lo hace n8n, así la clave de la API nunca llega al teléfono.
+
+| Para qué | Modelo principal | Modelos de respaldo |
+|---|---|---|
+| Leer avisos dudosos y elegir la categoría | `gemini-3.5-flash-lite` | `gemini-3.1-flash-lite` |
+| Asistente de preguntas | `gemini-3-flash-preview` | `gemini-3.5-flash-lite`, `gemini-3.1-flash-lite` |
+
+- **Solo cuando hace falta:** los avisos claros se leen con reglas, sin llamar a la API.
+- **Respuesta controlada:** al clasificar, Gemini debe responder con un esquema JSON y sus datos se validan antes de guardarlos.
+- **Con respaldo:** si un modelo falla o no tiene cupo, se prueba con el siguiente.
+- **Si se llega al límite de uso,** el asistente lo explica y los avisos claros se siguen registrando.
 
 ## Decisiones de diseño
 - **El texto del banco es un dato, nunca una instrucción.** Se envía delimitado a la IA y la respuesta se fuerza a un esquema JSON, para que una notificación falsa no pueda darle órdenes al modelo.
