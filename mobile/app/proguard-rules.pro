@@ -16,3 +16,7 @@
 # app/build/outputs/mapping/release/mapping.txt (retrace); el nombre real del archivo no se incluye.
 -keepattributes LineNumberTable, SourceFile
 -renamesourcefileattribute SourceFile
+
+# ML Kit crea sus componentes por reflexión. Con AGP 9, R8 conserva la clase pero borra su constructor y el lector
+# de comprobantes fallaba con NullPointerException (solo en el release)
+-keep class * implements com.google.firebase.components.ComponentRegistrar { <init>(); }
