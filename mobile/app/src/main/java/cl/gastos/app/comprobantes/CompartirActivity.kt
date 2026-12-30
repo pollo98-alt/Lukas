@@ -47,7 +47,7 @@ class CompartirActivity : ComponentActivity() {
                 Log.w("CompartirComprobante", "No se pudo leer: ${e.javaClass.simpleName}: ${e.message}")
                 if (e.message?.contains("download", ignoreCase = true) == true)
                     "Se está descargando el lector de texto. Intenta de nuevo en un minuto"
-                else "No pude leer el comprobante"
+                else "No pude leer el comprobante (${e.javaClass.simpleName}: ${e.message?.take(80)})"
             }
             avisar(mensaje)
             finish()
@@ -116,7 +116,7 @@ class CompartirActivity : ComponentActivity() {
         }
     }
 
-    private fun avisar(texto: String) = Toast.makeText(this, texto, Toast.LENGTH_SHORT).show()
+    private fun avisar(texto: String) = Toast.makeText(this, texto, Toast.LENGTH_LONG).show()
 
     private fun sha256(s: String) =
         MessageDigest.getInstance("SHA-256").digest(s.toByteArray()).joinToString("") { "%02x".format(it) }

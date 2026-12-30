@@ -160,3 +160,8 @@ test('el banco oculta el destinatario (Edwards): se guarda como "Transferencia e
   // Otro banco sin ninguna fila de destinatario: igual se guarda
   assert.equal(procesarComprobante(body(TEXTO.replace(/Destinatario.*$/m, '')), AHORA).fila.comercio, 'Transferencia enviada');
 });
+
+test('reconoce "Nro. de operación" de Banco Falabella', () => {
+  const t = TEXTO.replace('Nº de operación', 'Nro. de operación');
+  assert.equal(procesarComprobante(body(t), AHORA).fila.origen_id, 'transferencia:000123456789');
+});

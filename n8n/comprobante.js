@@ -49,7 +49,7 @@ const ETQ_NOMBRE = 'nombre(?: y apellido)?|titular';
 const ETQ_ORIGEN = 'origen|cuenta de origen|nombre (?:del )?(?:origen|remitente)|remitente';
 const ETQ_FECHA = 'fecha(?: y hora)?(?: de (?:la )?(?:operaci[oó]n|transferencia))?';
 const ETQ_HORA = 'hora(?: de (?:la )?(?:operaci[oó]n|transferencia))?';
-const ETQ_OPERACION = 'n\\S{0,2}\\s*de\\s*operaci[oó]n|n[uú]mero de operaci[oó]n|n\\S{0,2}\\s*de\\s*comprobante|' +
+const ETQ_OPERACION = 'n(?:ro\\.?|\\S{0,2})\\s*de\\s*operaci[oó]n|n[uú]mero de operaci[oó]n|n(?:ro\\.?|\\S{0,2})\\s*de\\s*comprobante|' +
   'n[uú]mero de comprobante|c[oó]digo de (?:transacci[oó]n|operaci[oó]n|transferencia)|folio|id de transacci[oó]n';
 const ETQ_MONTO = 'monto(?: transferido| de la transferencia| a transferir)?|total transferido|importe';
 // Título de sección: "Destinatario" u "Origen" solos en su fila, con los datos (Nombre, RUT...) debajo
