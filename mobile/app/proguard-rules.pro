@@ -16,3 +16,6 @@
 # app/build/outputs/mapping/release/mapping.txt (retrace); el nombre real del archivo no se incluye.
 -keepattributes LineNumberTable, SourceFile
 -renamesourcefileattribute SourceFile
+
+# ML Kit (leer comprobantes) crea sus registradores por nombre: sin el constructor, el lector no arranca en release
+-keep class * implements com.google.firebase.components.ComponentRegistrar { <init>(); }

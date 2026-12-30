@@ -75,7 +75,7 @@ class CompartirActivity : ComponentActivity() {
                 })
             }
         } finally { lector.close() }
-        if (!Regex("transferencia", RegexOption.IGNORE_CASE).containsMatchIn(texto)) {
+        if (!Regex("transferencia|transferiste", RegexOption.IGNORE_CASE).containsMatchIn(texto)) {
             return@withContext "No parece un comprobante de transferencia"
         }
 
