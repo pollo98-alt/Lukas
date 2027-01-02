@@ -15,6 +15,7 @@
 - **Clasificación con IA** en categorías, con la **API de Gemini** de Google. Las notificaciones claras se resuelven con reglas, sin gastar cuota de IA.
 - **Aprende de ti:** si corriges dos veces la categoría de un comercio, la aplica sola desde entonces y arregla las compras anteriores.
 - **Consejos y proyección:** avisa de gastos hormiga, categorías que suben, suscripciones y presupuestos por superar.
+- **Cobros fijos:** reconoce suscripciones y cuentas que se repiten, y avisa dos días antes de cada cobro.
 - **Asistente** al que le preguntas por tus gastos en lenguaje normal, también con la API de Gemini.
 - **Comprobantes de transferencia:** compartes la imagen y el texto se lee en el propio teléfono (OCR).
 - **Varias personas**, cada una ve solo sus datos.

@@ -158,10 +158,12 @@ test('exportar mes: programado el día 1, carpeta del mes en "Lukas" y tres arch
     ['movimientos.xlsx', 'resumen.xlsx', 'dataset.csv']);
   const mes = new Function(nodo(WF.exportar, 'Mes a exportar').parameters.jsCode)();
   assert.match(mes[0].json.etiqueta, /^\d{4}-\d{2}$/);
+  // Una fecha dentro del mes exportado (el día 1 se exporta el mes anterior, así que "hoy" no sirve)
+  const dentroDelMes = new Date(Date.parse(mes[0].json.desde) + 10 * 24 * 3600e3).toISOString();
   // "Preparar archivos" funciona con las filas que devuelve Supabase
   const prep = new Function('$', '$input', nodo(WF.exportar, 'Preparar archivos').parameters.jsCode);
   const r = prep(() => ({ first: () => ({ json: mes[0].json }) }),
-    { all: () => [{ json: { id: 1, fecha: new Date().toISOString(), tipo: 'gasto', monto: '1000', moneda: 'CLP', comercio: 'PAYU UBER TRIP', categoria: 'Transporte' } }] });
+    { all: () => [{ json: { id: 1, fecha: dentroDelMes, tipo: 'gasto', monto: '1000', moneda: 'CLP', comercio: 'PAYU UBER TRIP', categoria: 'Transporte' } }] });
   assert.equal(r[0].json.dataset[0].comercio_normalizado, 'uber trip');
   assert.equal(WF.exportar.settings.saveDataErrorExecution, 'none');
 });

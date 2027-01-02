@@ -280,8 +280,8 @@ fun SeccionCobros(cobros: List<CobroFijo>) {
         } else null)
         Tarjeta {
             if (cobros.isEmpty()) {
-                Text("Aún no detecto cobros fijos. Aparecen solos (Netflix, gimnasio, cuentas…) cuando se repiten " +
-                    "al menos 2 meses seguidos, y te aviso 2 días antes de cada uno.",
+                Text("Aún no detecto cobros fijos. Las suscripciones conocidas (Netflix, Spotify…) aparecen " +
+                    "con el primer cobro y el resto cuando se repite 2 meses. Te aviso 2 días antes de cada uno.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 return@Tarjeta
             }
@@ -300,7 +300,7 @@ fun SeccionCobros(cobros: List<CobroFijo>) {
                             dias == 0L -> "Se cobra hoy"
                             dias == 1L -> "Se cobra mañana"
                             else -> "Se cobra en $dias días (día ${c.dia})"
-                        }, style = MaterialTheme.typography.bodySmall,
+                        } + if (c.vistoUnaVez) " · estimado" else "", style = MaterialTheme.typography.bodySmall,
                             color = if (!c.pagadoEsteMes && dias in 0..2) colorAviso else MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Text(clp(c.monto), fontWeight = FontWeight.SemiBold)

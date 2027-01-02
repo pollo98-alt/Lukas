@@ -80,6 +80,39 @@ class NuevasFuncionesTest {
         assertTrue(CobrosFijos.detectar(porMes, hoy, zona).isEmpty())
     }
 
+    @Test
+    fun unaSuscripcionConocidaApareceDesdeElPrimerCobro() {
+        val dic = YearMonth.of(2026, 12)
+        val porMes = mapOf(dic to listOf(
+            gasto(dic, 6, 9_990.0, "Netflix", "Suscripciones"),
+            // Compra suelta en la misma categoría: con una sola vez no se sabe si se repite
+            gasto(dic, 18, 1_000.0, "Tienda Online", "Suscripciones"),
+            // El plan se distingue de los pedidos de la misma app
+            gasto(dic, 12, 4_500.0, "PedidosYa Plus", "Suscripciones").copy(nombre = "PedidosYa"),
+            gasto(dic, 14, 9_000.0, "PedidosYa", "Comida y delivery"),
+        ))
+        val cobros = CobrosFijos.detectar(porMes, LocalDate.of(2027, 1, 1), zona)
+        assertEquals(listOf("Netflix", "PedidosYa"), cobros.map { it.nombre })
+        val c = cobros.first()
+        assertTrue(c.vistoUnaVez)
+        assertFalse(c.pagadoEsteMes)
+        assertEquals(LocalDate.of(2027, 1, 6), c.proximo)
+        // El mismo mes del primer cobro ya aparece, con el próximo al mes siguiente
+        assertEquals(LocalDate.of(2027, 1, 6), CobrosFijos.detectar(porMes, LocalDate.of(2026, 12, 20), zona).first { it.nombre == "Netflix" }.proximo)
+        // Si pasó la fecha y no se volvió a cobrar (se canceló), deja de mostrarse
+        assertTrue(CobrosFijos.detectar(porMes, LocalDate.of(2027, 1, 25), zona).isEmpty())
+    }
+
+    @Test
+    fun elCobroDeEsteMesCuentaParaLosDosMeses() {
+        val ene = YearMonth.of(2027, 1)
+        val porMes = listOf(ene, ene.minusMonths(1)).associateWith { listOf(gasto(it, 4, 8_000.0, "Revista Digital", "Suscripciones")) }
+        val c = CobrosFijos.detectar(porMes, LocalDate.of(2027, 1, 10), zona).single()
+        assertTrue(c.pagadoEsteMes)
+        assertFalse(c.vistoUnaVez)
+        assertEquals(LocalDate.of(2027, 2, 4), c.proximo)
+    }
+
     // ---------------------------------------------------------------- metas de ahorro
 
     @Test
