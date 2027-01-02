@@ -87,6 +87,19 @@ public final class Modelos {
     /** Resultado de aprender de un cambio manual: categoría aprendida (o null) y compras anteriores corregidas. */
     public record Aprendizaje(String aprendida, int corregidas) {}
 
+    /** Lo que manda la app al entrar o vincular: el comprobante de identidad (ID token) que le dio Google. */
+    public record EntradaGoogle(String idToken) {}
+
+    /** Claves recién creadas: se entregan una sola vez; en la base queda solo su hash. */
+    public record Sesion(int usuarioId, String nombre, String apiKey, String tokenNotificaciones, String tokenChat) {}
+
+    /** Persona con cuenta en Lukas (solo las ve el dueño). vinculada = ya entró con Google. */
+    public record Persona(int id, String nombre, String correo, boolean vinculada, boolean conAcceso) {}
+
+    public record NuevaPersona(String nombre, String correo) {}
+
+    public record CambioCorreo(String correo) {}
+
     /** Última versión publicada de la app (para que se actualice sola). */
     public record VersionApp(int versionCode, String versionName, String url, String sha256, String notas) {}
 }

@@ -124,7 +124,7 @@ class ApiKeyFilterTest {
         var f = new ApiKeyFilter(CLAVE, "", new IntentosFallidos(reloj), h -> {
             consultas.incrementAndGet();
             return !revocada.get() && h.equals(ApiKeyFilter.sha256(CLAVE_COMPANERO)) ? java.util.Optional.of(2) : java.util.Optional.empty();
-        }, reloj);
+        }, h -> false, reloj);
         assertEquals(java.util.Optional.of(2), f.usuarioDe(CLAVE_COMPANERO));
         assertEquals(java.util.Optional.of(2), f.usuarioDe(CLAVE_COMPANERO));
         assertEquals(1, consultas.get(), "la segunda vez sale de la caché, sin ir a la base de datos");
@@ -140,7 +140,7 @@ class ApiKeyFilterTest {
     @Test
     void unaClaveDesconocidaNoQuedaEnCacheYLaDelDuenoNoConsultaLaBase() {
         var consultas = new java.util.concurrent.atomic.AtomicInteger();
-        var f = new ApiKeyFilter(CLAVE, "", new IntentosFallidos(reloj), h -> { consultas.incrementAndGet(); return java.util.Optional.empty(); }, reloj);
+        var f = new ApiKeyFilter(CLAVE, "", new IntentosFallidos(reloj), h -> { consultas.incrementAndGet(); return java.util.Optional.empty(); }, h -> false, reloj);
         assertEquals(java.util.Optional.of(1), f.usuarioDe(CLAVE));
         assertEquals(0, consultas.get());
         assertEquals(java.util.Optional.empty(), f.usuarioDe("desconocida-0123456789abcdef"));

@@ -197,7 +197,7 @@ interface GastosApi {
 data class HistorialMes(val mes: String, val gastos: Double, val ingresos: Double)
 
 object ApiClient {
-    val api: GastosApi by lazy {
+    private val conClave: Retrofit by lazy {
         val http = Red.http.newBuilder()
             // La clave se lee en cada petición: si se cambia en "Conexión" no hay que reiniciar la app
             .addInterceptor { chain ->
@@ -205,14 +205,21 @@ object ApiClient {
                 chain.proceed(chain.request().newBuilder().header("X-API-Key", clave).build())
             }
             .build()
+        retrofit(http)
+    }
+    val api: GastosApi by lazy { conClave.create(GastosApi::class.java) }
+    val personas: PersonasApi by lazy { conClave.create(PersonasApi::class.java) }
+    /** Entrar con Google: todavía no hay claves que mandar. */
+    val entrada: EntradaApi by lazy { retrofit(Red.http).create(EntradaApi::class.java) }
+
+    private fun retrofit(http: okhttp3.OkHttpClient): Retrofit {
         // Retrofit exige que la URL termine en "/": sin esto la app se cerraba al iniciar
         val base = BuildConfig.API_URL.trim().let { if (it.endsWith("/")) it else "$it/" }
-        Retrofit.Builder()
+        return Retrofit.Builder()
             .baseUrl(base)
             .client(http)
             .addConverterFactory(GsonConverterFactory.create())
             .build()
-            .create(GastosApi::class.java)
     }
 }
 
@@ -239,7 +246,7 @@ object ChatCliente {
             .post(body.toRequestBody(JSON))
             .build()
         Red.http.newCall(req).execute().use { resp ->
-            if (resp.code == 401 || resp.code == 403) error("La clave del asistente no es correcta (revisa Ajustes → Conexión)")
+            if (resp.code == 401 || resp.code == 403) error("Tu sesión del asistente venció (entra de nuevo en Ajustes → Tu cuenta)")
             if (resp.code == 404) error("El asistente no está disponible")
             if (resp.code == 429) error("Hiciste muchas preguntas seguidas. Espera un rato y vuelve a intentar")
             if (!resp.isSuccessful) error("El asistente respondió ${resp.code}")

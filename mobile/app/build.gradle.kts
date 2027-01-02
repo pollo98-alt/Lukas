@@ -24,14 +24,16 @@ android {
         applicationId = "cl.gastos.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 36
-        versionName = "0.9.24"
+        versionCode = 37
+        versionName = "0.10.0"
         buildConfigField("String", "API_URL", "\"${props.getProperty("API_URL", "http://10.0.2.2:8080/")}\"")
         buildConfigField("String", "N8N_WEBHOOK_URL", "\"${props.getProperty("N8N_WEBHOOK_URL", "")}\"")
         // Opcional: URL del asistente IA (si se deja vacía se usa .../webhook/gastos-chat)
         buildConfigField("String", "N8N_CHAT_URL", "\"${props.getProperty("N8N_CHAT_URL", "")}\"")
         // Paquetes extra a escuchar, separados por coma (además de Banco Falabella y Google Wallet)
         buildConfigField("String", "PAQUETES_BANCO", "\"${props.getProperty("PAQUETES_BANCO", "")}\"")
+        // "ID de cliente" web de Google Cloud para "Continuar con Google" (público). Vacío = solo se puede pegar claves
+        buildConfigField("String", "GOOGLE_CLIENT_ID", "\"${props.getProperty("GOOGLE_CLIENT_ID", "").trim()}\"")
         // true solo en la versión "demo" (datos inventados, sin internet ni claves)
         buildConfigField("Boolean", "DEMO", "false")
     }
@@ -103,6 +105,11 @@ dependencies {
 
     // Desbloqueo con huella, rostro o patrón/PIN del teléfono
     implementation("androidx.biometric:biometric:1.1.0")
+
+    // "Continuar con Google": el selector de cuentas del teléfono
+    implementation("androidx.credentials:credentials:1.6.0")
+    implementation("androidx.credentials:credentials-play-services-auth:1.6.0")
+    implementation("com.google.android.libraries.identity.googleid:googleid:1.2.1")
 
     testImplementation("junit:junit:4.13.2")
 }

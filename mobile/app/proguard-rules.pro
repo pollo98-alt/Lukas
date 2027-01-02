@@ -19,3 +19,7 @@
 
 # ML Kit (leer comprobantes) crea sus registradores por nombre: sin el constructor, el lector no arranca en release
 -keep class * implements com.google.firebase.components.ComponentRegistrar { <init>(); }
+
+# Continuar con Google: Credential Manager busca su implementación por nombre
+-if class androidx.credentials.CredentialManager
+-keep class androidx.credentials.playservices.** { *; }

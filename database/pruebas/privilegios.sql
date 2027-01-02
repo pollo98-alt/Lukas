@@ -15,4 +15,7 @@ union all select 'gastos_api es administrador' from pg_roles where rolname='gast
 union all select 'gastos_api sin limite de conexiones' from pg_roles where rolname='gastos_api' and rolconnlimit = -1
 union all select 'sin RLS: '||relname from pg_class where relnamespace='public'::regnamespace and relkind='r' and not relrowsecurity
 union all select f||' la ejecuta '||r from unnest(array['gastos_api','service_role','anon','authenticated']) r,
-  unnest(array['public.crear_claves_usuario(text)']) f where has_function_privilege(r, f, 'EXECUTE');
+  unnest(array['public.crear_claves_usuario(text)']) f where has_function_privilege(r, f, 'EXECUTE')
+union all select f||' la ejecuta '||r from unnest(array['service_role','anon','authenticated']) r,
+  unnest(array['public.entrar_con_google(text,text,text,text,text)','public.vincular_google(integer,text,text)','public.listar_personas()',
+    'public.agregar_persona(text,text)','public.cambiar_correo_persona(integer,text)']) f where has_function_privilege(r, f, 'EXECUTE');

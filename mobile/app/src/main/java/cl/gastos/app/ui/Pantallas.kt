@@ -79,6 +79,7 @@ fun AppGastos(vm: GastosViewModel = viewModel()) {
         val configurado = conClaves || cl.gastos.app.BuildConfig.DEMO   // la demo no necesita claves
         var editandoConexion by rememberSaveable { mutableStateOf(false) }
         var viendoAjustes by rememberSaveable { mutableStateOf(false) }
+        var viendoPersonas by rememberSaveable { mutableStateOf(false) }
         var agregando by rememberSaveable { mutableStateOf(false) }
         val avisos = remember { SnackbarHostState() }
         // ¿Hay una versión nueva de la app? (se revisa al abrir; la demo no se actualiza)
@@ -88,16 +89,25 @@ fun AppGastos(vm: GastosViewModel = viewModel()) {
             estado.mensaje?.let { avisos.currentSnackbarData?.dismiss(); avisos.showSnackbar(it); vm.mensajeMostrado() }
         }
 
-        // Sin claves (primera vez, o se borraron) la app solo muestra la pantalla de conexión
+        // Alguien entró o salió: se cierra la pantalla de conexión y se parte de cero. Se mira el estado, en vez de esperar
+        // un aviso de esa pantalla, porque si se gira el teléfono mientras responde el servidor ese aviso se perdía
+        val sesion by Sesion.cambios.collectAsStateWithLifecycle()
+        LaunchedEffect(sesion) { if (vm.alCambiarSesion(sesion)) editandoConexion = false }
+
+        // Sin claves (primera vez, o se cerró la sesión) la app solo muestra la pantalla de conexión
         if (!configurado || editandoConexion) {
             // El fondo cubre también la barra de estado (antes se veía blanca); el contenido va debajo de ella
             Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                 Box(Modifier.systemBarsPadding()) {
-                    PantallaConexion(puedeCancelar = configurado) {
-                        editandoConexion = false
-                        if (Credenciales.actuales() != null) vm.cargar()
-                    }
+                    PantallaConexion(puedeCancelar = configurado) { editandoConexion = false }
                 }
+            }
+            return@TemaGastos
+        }
+        if (viendoPersonas) {
+            androidx.activity.compose.BackHandler { viendoPersonas = false }
+            Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                Box(Modifier.systemBarsPadding().imePadding()) { PantallaPersonas { viendoPersonas = false } }
             }
             return@TemaGastos
         }
@@ -105,7 +115,8 @@ fun AppGastos(vm: GastosViewModel = viewModel()) {
             androidx.activity.compose.BackHandler { viendoAjustes = false }
             Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                 Box(Modifier.systemBarsPadding()) {
-                    PantallaAjustes(volver = { viendoAjustes = false }, abrirConexion = { editandoConexion = true })
+                    PantallaAjustes(volver = { viendoAjustes = false }, abrirConexion = { editandoConexion = true },
+                        abrirPersonas = { viendoPersonas = true })
                 }
             }
             return@TemaGastos
@@ -162,7 +173,7 @@ fun AppGastos(vm: GastosViewModel = viewModel()) {
                     when (pestana) {
                         2 -> PantallaAsistente(estado, vm::preguntar, vm::reintentarPregunta, vm::limpiarChat, vm::cambiarChat, vm::respuestaEscrita)
                         4 -> PantallaCapturas()
-                        else -> ConDatos(estado, vm::cargar) { s ->
+                        else -> ConDatos(estado, vm::cargar, { editandoConexion = true }) { s ->
                             when (pestana) {
                                 0 -> PantallaInicio(s, vm::cambiarPresupuesto, vm::fijarSaldo, vm::avisar)
                                 1 -> PantallaGraficos(s)
@@ -240,7 +251,7 @@ private fun BarraSuperior(tab: Int, estado: EstadoUi, vm: GastosViewModel, abrir
 /** Muestra carga o error de conexión; si hay datos, el contenido (deslizar hacia abajo para actualizar). */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ConDatos(estado: EstadoUi, reintentar: () -> Unit, contenido: @Composable (EstadoUi) -> Unit) {
+private fun ConDatos(estado: EstadoUi, reintentar: () -> Unit, entrar: () -> Unit, contenido: @Composable (EstadoUi) -> Unit) {
     // Qué se muestra: los datos SOLO si son del mes elegido (antes, al cambiar de mes, se veían los del mes
     // anterior bajo el título del nuevo hasta que llegaban los datos, o para siempre si fallaba la carga)
     fun pantalla(e: EstadoUi) = when {
@@ -268,7 +279,10 @@ private fun ConDatos(estado: EstadoUi, reintentar: () -> Unit, contenido: @Compo
             0 -> PullToRefreshBox(isRefreshing = s.cargando, onRefresh = reintentar, modifier = Modifier.fillMaxSize()) {
                 contenido(s)
             }
-            1 -> EstadoVacio(
+            1 -> if (s.sesionCerrada) EstadoVacio(
+                "🔒", "Tu sesión se cerró", "Pasa cuando entras en otro teléfono o te quitan el acceso. Tus movimientos siguen guardados.",
+                "Entrar de nuevo", entrar,
+            ) else EstadoVacio(
                 "📡", "Sin conexión con el servidor", (s.error ?: "").replaceFirstChar { it.uppercase() },
                 "Reintentar", reintentar,
             )

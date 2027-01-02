@@ -19,7 +19,7 @@ import cl.gastos.app.notificaciones.NotificacionListener
 
 /** Ajustes: lo técnico o poco frecuente, para que el resto de la app se vea simple y automática. */
 @Composable
-fun PantallaAjustes(volver: () -> Unit, abrirConexion: () -> Unit) {
+fun PantallaAjustes(volver: () -> Unit, abrirConexion: () -> Unit, abrirPersonas: () -> Unit) {
     val ctx = LocalContext.current
     val corregir by Preferencias.corregirMontos.collectAsStateWithLifecycle()
     val alertas by Preferencias.alertasPresupuesto.collectAsStateWithLifecycle()
@@ -48,13 +48,7 @@ fun PantallaAjustes(volver: () -> Unit, abrirConexion: () -> Unit) {
                 "Se guarda también el monto original.", corregir) { Preferencias.cambiarCorregirMontos(ctx, it) }
         }
 
-        Tarjeta {
-            Text("Conexión", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-            Text("Claves de este teléfono para el servidor y el asistente.", style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Spacer(Modifier.height(8.dp))
-            OutlinedButton(onClick = abrirConexion) { Text("Cambiar claves de conexión") }
-        }
+        TarjetaCuenta(abrirConexion, abrirPersonas)
 
         Tarjeta {
             Text("Notificaciones que se escuchan", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
@@ -78,6 +72,7 @@ fun PantallaAjustes(volver: () -> Unit, abrirConexion: () -> Unit) {
 
         Text("Lukas ${BuildConfig.VERSION_NAME} · se actualiza sola al abrirla", style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 8.dp))
+        BotonPrivacidad()
     }
 }
 

@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import cl.gastos.app.data.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -18,6 +19,7 @@ data class EstadoUi(
     val mes: YearMonth = YearMonth.now(),
     val cargando: Boolean = false,
     val error: String? = null,
+    val sesionCerrada: Boolean = false,              // el error es que hay que entrar de nuevo
     val resumen: ResumenMes? = null,
     val recomendaciones: List<Recomendacion> = emptyList(),
     val transacciones: List<Transaccion> = emptyList(),
@@ -53,11 +55,26 @@ class GastosViewModel : ViewModel() {
     /** Las conversaciones guardadas en el teléfono (máximo Chats.MAXIMO). */
     private val chats: MutableList<List<Mensaje>> = MutableList(Chats.MAXIMO) { emptyList() }
 
-    init {
+    private var sesion = Sesion.cambios.value
+
+    init { empezar() }
+
+    private fun empezar() {
         val g = Chats.leer()
         g.chats.forEachIndexed { i, lista -> chats[i] = lista.map { Mensaje(it.rol, it.texto) } }
-        _estado.update { it.copy(chatActivo = g.activo, chat = chats[g.activo], titulosChats = titulos()) }
-        cargar()
+        _estado.value = EstadoUi(chatActivo = g.activo, chat = chats[g.activo], titulosChats = titulos())
+        // Sin sesión no hay nada que pedir (antes quedaba un error que se alcanzaba a ver justo al entrar)
+        if (cl.gastos.app.BuildConfig.DEMO || Credenciales.actuales() != null) cargar()
+    }
+
+    /** Alguien entró o salió: parte de cero, sin nada de la persona anterior en pantalla ni en camino. false = ya se sabía. */
+    fun alCambiarSesion(n: Int): Boolean {
+        if (n == sesion) return false
+        sesion = n
+        viewModelScope.coroutineContext.cancelChildren()
+        cobrosCalculados = null
+        empezar()
+        return true
     }
 
     private fun titulos(): List<String?> = chats.map { lista -> lista.firstOrNull { it.rol == "usuario" }?.texto }
@@ -113,7 +130,7 @@ class GastosViewModel : ViewModel() {
                         it.copy(cargando = false, mensaje = "No se pudo actualizar: ${describir(e)}")
                     } else {
                         // Otro mes: no mostrar los datos del mes anterior bajo el título del nuevo
-                        it.copy(cargando = false, error = describir(e), resumen = null, recomendaciones = emptyList(),
+                        it.copy(cargando = false, error = describir(e), sesionCerrada = Sesion.cerrada(e), resumen = null, recomendaciones = emptyList(),
                             transacciones = emptyList())
                     }
                 }
@@ -323,11 +340,11 @@ class GastosViewModel : ViewModel() {
     }
 
     private fun describir(e: Exception): String = when (e) {
-        is SinCredencialesException -> "faltan las claves de conexión (Ajustes → Conexión)"
+        is SinCredencialesException -> "falta entrar a tu cuenta (Ajustes → Tu cuenta)"
         is java.net.UnknownHostException -> "no se encuentra el servidor (¿tienes internet?)"
         is java.net.SocketTimeoutException -> "el servidor tardó demasiado en responder"
         is retrofit2.HttpException -> when (e.code()) {
-            401 -> "la clave del servidor no es correcta (revisa Ajustes → Conexión)"
+            401 -> "tu sesión venció o se abrió en otro teléfono (entra de nuevo en Ajustes → Tu cuenta)"
             429 -> "demasiados intentos fallidos; espera unos minutos"
             404 -> "no se encontró (quizás ya no existe)"
             409 -> "ya estaba registrado (llegó por otra vía)"

@@ -63,6 +63,16 @@ fun AvisoPermisoNotificaciones() {
         Button(onClick = {
             ctx.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         }) { Text("Abrir ajustes") }
+        // Android 13+ bloquea este permiso a las apps instaladas con un archivo APK (como Lukas) hasta que se permite a mano
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            Spacer(Modifier.height(8.dp))
+            Text("¿Android dice \"ajuste restringido\"? Toca \"Permitirlo\", luego ⋮ arriba a la derecha y " +
+                "\"Permitir ajustes restringidos\". Después vuelve a \"Abrir ajustes\".", style = MaterialTheme.typography.bodySmall)
+            TextButton(onClick = {
+                ctx.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    android.net.Uri.fromParts("package", ctx.packageName, null)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }) { Text("Permitirlo") }
+        }
     }
 }
 

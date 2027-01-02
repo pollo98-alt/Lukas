@@ -79,7 +79,7 @@ class EnvioWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx,
                 .build()
             try {
                 Red.http.newCall(req).execute().use { resp ->
-                    if (resp.code == 401 || resp.code == 403) throw DetenerEnvio("clave de avisos rechazada (revisa Ajustes → Conexión)")
+                    if (resp.code == 401 || resp.code == 403) throw DetenerEnvio("sesión vencida (entra de nuevo en Ajustes → Tu cuenta)")
                     if (resp.code == 429) throw DetenerEnvio("muchos avisos seguidos; se reintenta solo en un rato")
                     if (!resp.isSuccessful) throw IllegalStateException("HTTP ${resp.code}")
                     val r = runCatching { JsonParser.parseString(resp.body.string()).asJsonObject }.getOrNull()

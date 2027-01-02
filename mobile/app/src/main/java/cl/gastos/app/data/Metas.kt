@@ -52,6 +52,9 @@ object Metas {
 
     fun borrar(id: String) = guardar(_metas.value.filterNot { it.id == id })
 
+    /** Entró otra persona en este teléfono: las metas eran de la anterior. */
+    fun vaciar() = guardar(emptyList())
+
     private fun guardar(lista: List<Meta>) {
         _metas.value = lista
         prefs()?.edit()?.putString("metas", gson.toJson(lista))?.apply()

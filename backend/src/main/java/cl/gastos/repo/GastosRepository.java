@@ -241,6 +241,45 @@ public class GastosRepository {
                 .optional();
     }
 
+    /** ¿Es una clave que existió y se anuló? (teléfono viejo o acceso quitado: no es alguien adivinando claves) */
+    public boolean claveAnulada(String hash) {
+        return jdbc.sql("select exists (select 1 from claves_usuario where hash = :h and revocada)")
+                .param("h", hash)
+                .query(Boolean.class)
+                .single();
+    }
+
+    /** Entra con Google: anula las claves anteriores y guarda los hash nuevos. Devuelve {id, nombre}; vacío = no autorizado. */
+    public Optional<Object[]> entrarConGoogle(String correo, String sub, String hashApi, String hashNotificaciones, String hashChat) {
+        return jdbc.sql("select usuario_id, nombre from entrar_con_google(:c, :s, :a, :n, :h)")
+                .param("c", correo).param("s", sub).param("a", hashApi).param("n", hashNotificaciones).param("h", hashChat)
+                .query((rs, i) -> new Object[]{rs.getInt(1), rs.getString(2)})
+                .optional();
+    }
+
+    /** Une una cuenta de Google a alguien que ya usa la app; false si ya tenía una. */
+    public boolean vincularGoogle(int usuario, String correo, String sub) {
+        return jdbc.sql("select vincular_google(:u, :c, :s)").param("u", usuario).param("c", correo).param("s", sub)
+                .query(Boolean.class).single();
+    }
+
+    public List<cl.gastos.model.Modelos.Persona> personas() {
+        return jdbc.sql("select id, nombre, correo, vinculada, con_acceso from listar_personas()")
+                .query((rs, i) -> new cl.gastos.model.Modelos.Persona(rs.getInt(1), rs.getString(2), rs.getString(3),
+                        rs.getBoolean(4), rs.getBoolean(5)))
+                .list();
+    }
+
+    public int agregarPersona(String nombre, String correo) {
+        return jdbc.sql("select agregar_persona(:n, :c)").param("n", nombre).param("c", correo).query(Integer.class).single();
+    }
+
+    /** correo null = quitar el acceso. false si no existe o es el dueño. */
+    public boolean cambiarCorreoPersona(int id, String correo) {
+        return jdbc.sql("select cambiar_correo_persona(:i, :c)").param("i", id).param("c", correo, java.sql.Types.VARCHAR)
+                .query(Boolean.class).single();
+    }
+
     /** Última versión publicada de la app; vacío si todavía no se publica ninguna. Es igual para todos los usuarios. */
     public Optional<cl.gastos.model.Modelos.VersionApp> versionApp() {
         return jdbc.sql("select version_code, version_name, url, sha256, notas from version_app where id = 1")

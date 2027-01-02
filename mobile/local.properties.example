@@ -1,6 +1,6 @@
 # Copia este archivo como local.properties (NO se sube a git).
-# Aquí van solo URLs y ajustes: NUNCA claves. La API key y los tokens se escriben en la app
-# (pestaña Capturas → Conexión), que los guarda cifrados en el teléfono; el APK no lleva secretos.
+# Aquí van solo URLs y ajustes: NUNCA claves. Las claves se reciben al entrar con Google o se pegan en la app
+# (Tengo claves), que las guarda cifradas en el teléfono; el APK no lleva secretos.
 sdk.dir=C:/Users/TU_USUARIO/AppData/Local/Android/Sdk
 API_URL=https://TU-APP.onrender.com/
 N8N_WEBHOOK_URL=https://TU-N8N/webhook/gastos-notificacion
@@ -8,3 +8,5 @@ N8N_WEBHOOK_URL=https://TU-N8N/webhook/gastos-notificacion
 N8N_CHAT_URL=
 # Opcional: apps extra a escuchar, separadas por coma (n8n también debe aceptarlas, ver n8n/comun.js)
 PAQUETES_BANCO=
+# Opcional: "ID de cliente" web de Google Cloud para "Continuar con Google" (es público). Vacío = solo se pueden pegar claves
+GOOGLE_CLIENT_ID=

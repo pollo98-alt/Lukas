@@ -42,6 +42,17 @@ class WidgetSaldo : AppWidgetProvider() {
                 .putString("mes", mes.toString())
                 .putString("hora", LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm")))
                 .apply()
+            redibujar(ctx)
+        }
+
+        /** Se cerró la sesión o entró otra persona: que el saldo anterior no quede a la vista. */
+        fun vaciar() {
+            val ctx = app ?: return
+            ctx.getSharedPreferences("widget", Context.MODE_PRIVATE).edit().clear().apply()
+            redibujar(ctx)
+        }
+
+        private fun redibujar(ctx: Context) {
             val manager = AppWidgetManager.getInstance(ctx)
             val ids = manager.getAppWidgetIds(ComponentName(ctx, WidgetSaldo::class.java))
             if (ids.isNotEmpty()) ids.forEach { manager.updateAppWidget(it, vista(ctx)) }

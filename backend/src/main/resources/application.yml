@@ -29,4 +29,7 @@ app:
   api-key: ${API_KEY}
   # Solo durante una rotación: la clave vieja sigue sirviendo hasta que se borra esta variable
   api-key-anterior: ${API_KEY_ANTERIOR:}
+  # "ID de cliente" de tipo Aplicación web en Google Cloud (es público, no es un secreto). Vacío = sin entrar con Google.
+  # Va escrito aquí, después de los dos puntos; mobile/verificar-apk.sh comprueba que el APK use el mismo
+  google-client-id: ${GOOGLE_CLIENT_ID:}
   zona-horaria: America/Santiago

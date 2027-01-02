@@ -7,6 +7,7 @@ import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import androidx.core.app.NotificationManagerCompat
 import cl.gastos.app.BuildConfig
+import cl.gastos.app.data.Sesion
 import java.security.MessageDigest
 import java.time.Instant
 import java.time.OffsetDateTime
@@ -96,6 +97,10 @@ class NotificacionListener : NotificationListenerService() {
         /** Al conectarse revisa avisos de hasta 3 días que sigan en la barra (por si llegaron antes de dar el permiso). */
         private const val VENTANA_PENDIENTES_MS = 3L * 24 * 3600 * 1000
 
+        /** Desde cuándo se toman esos avisos. Los de antes de que entrara la persona actual son compras de otra. */
+        internal fun avisosDesde(ahora: Long, entroEstaPersona: Long): Long =
+            maxOf(ahora - VENTANA_PENDIENTES_MS, entroEstaPersona)
+
         /**
          * Evita capturar dos veces la misma notificación. Si el banco actualiza el MISMO aviso (igual [clave]) se
          * ignora por 2 minutos. Si es OTRO aviso con el mismo texto, solo por 20 segundos: dos cafés iguales comprados
@@ -134,7 +139,7 @@ class NotificacionListener : NotificationListenerService() {
         AlmacenCapturas.iniciar(this)
         // Captura avisos que ya estaban en la barra (llegaron antes del permiso o de una actualización de la app).
         // No duplica: el id incluye la hora del aviso y n8n/Supabase ignoran ids repetidos.
-        val limite = System.currentTimeMillis() - VENTANA_PENDIENTES_MS
+        val limite = avisosDesde(System.currentTimeMillis(), Sesion.desde())
         runCatching { activeNotifications }.getOrNull()
             ?.filter { it.postTime >= limite }
             ?.forEach { runCatching { procesar(it) } }

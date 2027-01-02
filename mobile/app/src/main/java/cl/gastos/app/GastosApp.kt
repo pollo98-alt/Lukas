@@ -15,6 +15,7 @@ class GastosApp : Application() {
         super.onCreate()
         cl.gastos.app.data.Credenciales.iniciar(this)
         cl.gastos.app.data.Preferencias.iniciar(this)
+        cl.gastos.app.data.Sesion.iniciar(this)
         cl.gastos.app.ui.montosOcultos = cl.gastos.app.data.Preferencias.montosOcultos.value
         if (!BuildConfig.DEMO) cl.gastos.app.notificaciones.NotificacionListener.asegurarConexion(this)
         cl.gastos.app.data.Chats.iniciar(this)

@@ -70,6 +70,12 @@ object AlmacenCapturas {
         guardar(_capturas.value.map { if (it.id == id) cambio(it) else it })
     }
 
+    /** Entró otra persona en este teléfono: los avisos pendientes de la anterior no deben quedar en su cuenta. */
+    fun vaciar(ctx: Context) = synchronized(lock) {
+        iniciar(ctx)
+        guardar(emptyList())
+    }
+
     private fun guardar(lista: List<Captura>) {
         // Las pendientes nunca se borran; del resto se guarda solo el historial reciente
         val final = recortar(lista, MAX_HISTORIAL)

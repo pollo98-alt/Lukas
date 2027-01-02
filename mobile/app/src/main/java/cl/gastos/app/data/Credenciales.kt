@@ -49,15 +49,20 @@ object Credenciales {
 
     fun actuales(): Claves? = claves
 
-    /** Valida y guarda. Devuelve un mensaje de error o null si quedó guardado. */
-    @Synchronized
-    fun guardar(ctx: Context, apiKey: String, tokenNotificaciones: String, tokenChat: String): String? {
-        val nuevas = Claves(apiKey.trim(), tokenNotificaciones.trim(), tokenChat.trim())
-        listOf("La API key" to nuevas.apiKey, "El token de notificaciones" to nuevas.tokenNotificaciones,
-            "El token del asistente" to nuevas.tokenChat).forEach { (nombre, valor) ->
+    /** Mensaje de error si alguna clave está mal escrita; null si se pueden usar. */
+    internal fun validar(c: Claves): String? {
+        listOf("La clave del servidor" to c.apiKey, "La clave de notificaciones" to c.tokenNotificaciones,
+            "La clave del asistente" to c.tokenChat).forEach { (nombre, valor) ->
             if (valor.length < LARGO_MINIMO) return "$nombre debe tener al menos $LARGO_MINIMO caracteres"
             if (valor.any { it.isWhitespace() || it.code < 0x21 || it.code > 0x7e }) return "$nombre tiene caracteres no válidos"
         }
+        return null
+    }
+
+    /** Valida y guarda. Devuelve un mensaje de error o null si quedó guardado. */
+    @Synchronized
+    fun guardar(ctx: Context, nuevas: Claves): String? {
+        validar(nuevas)?.let { return it }
         prefs(ctx).edit()
             .putString("api_key", cifrar(nuevas.apiKey))
             .putString("token_notificaciones", cifrar(nuevas.tokenNotificaciones))

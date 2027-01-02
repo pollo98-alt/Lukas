@@ -61,6 +61,15 @@ object Preferencias {
         iniciar(ctx); prefs!!.edit().putBoolean("alertas_presupuesto", activo).apply(); _alertasPresupuesto.value = activo
     }
 
+    /** Entró otra persona en este teléfono: las alertas que ya vio la anterior no cuentan para ella. */
+    @Synchronized
+    fun olvidarAlertas(ctx: Context) {
+        iniciar(ctx)
+        val e = prefs!!.edit()
+        prefs!!.all.keys.filter { it.startsWith("alerta_") }.forEach { e.remove(it) }
+        e.apply()
+    }
+
     /** ¿Ya salió esta alerta? Sirve para marcarla recién cuando de verdad se envió. */
     @Synchronized
     fun alertaEnviada(ctx: Context, clave: String): Boolean {

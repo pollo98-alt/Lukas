@@ -18,7 +18,7 @@
 - **Cobros fijos:** reconoce suscripciones y cuentas que se repiten, y avisa dos días antes de cada cobro.
 - **Asistente** al que le preguntas por tus gastos en lenguaje normal, también con la API de Gemini.
 - **Comprobantes de transferencia:** compartes la imagen y el texto se lee en el propio teléfono (OCR).
-- **Varias personas**, cada una ve solo sus datos.
+- **Se entra con Google:** el dueño autoriza a cada persona por su Gmail y cada una ve solo sus datos.
 - **Se actualiza sola**, comprobando la huella SHA-256 de cada versión antes de instalar.
 
 ## Cómo está armada
@@ -34,7 +34,7 @@ flowchart LR
 
 | Parte | Tecnologías | Carpeta |
 |---|---|---|
-| App | Kotlin, Jetpack Compose, WorkManager, ML Kit, Android Keystore | [`mobile/`](mobile) |
+| App | Kotlin, Jetpack Compose, Credential Manager, WorkManager, ML Kit, Android Keystore | [`mobile/`](mobile) |
 | API | Java 21, Spring Boot 3.5, JDBC, Docker | [`backend/`](backend) |
 | Automatización e IA | n8n, JavaScript, API de Gemini | [`n8n/`](n8n) |
 | Base de datos | PostgreSQL (Supabase), funciones y triggers SQL | [`database/`](database) |
@@ -54,8 +54,9 @@ La app no llama a Gemini directamente: lo hace n8n, así la clave de la API nunc
 
 ## Decisiones de diseño
 - **El texto del banco es un dato, nunca una instrucción.** Se envía delimitado a la IA y la respuesta se fuerza a un esquema JSON, para que una notificación falsa no pueda darle órdenes al modelo.
-- **El APK no lleva secretos.** Cada persona escribe sus claves una vez y quedan cifradas con Android Keystore; en la base de datos solo se guarda su hash.
-- **Mínimo privilegio.** El backend usa un rol de base de datos que solo puede hacer lo que necesita, con RLS activo.
+- **El APK no lleva secretos.** Al entrar, el servidor crea claves solo para ese teléfono, que quedan cifradas con Android Keystore; en la base de datos solo se guarda su hash. Entrar en otro teléfono anula las anteriores.
+- **La identidad se comprueba en el servidor.** Revisa la firma, el destinatario y el vencimiento del comprobante de Google, y liga la cuenta a su identificador, no solo al correo. Un Gmail sin autorizar no entra.
+- **Mínimo privilegio.** El backend tiene un rol de base de datos propio que solo puede hacer lo que necesita, con RLS activo.
 - **Sin duplicados.** Una misma compra puede llegar por el banco, Google Wallet y el correo: se cuenta una vez.
 - **Los workflows de n8n se generan desde código** con tests, en vez de editarse a mano.
 
